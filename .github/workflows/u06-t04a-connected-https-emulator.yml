@@ -13,7 +13,7 @@ permissions:
 
 env:
   U08_ANDROID_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' && 'e5d703c84bcc48ecb30cd33091ad747ce5c86853' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
+  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' && '89f2a6fdcf0bd347ca3b5f4f33163a1a08509b78' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
 
 jobs:
   backend-build:

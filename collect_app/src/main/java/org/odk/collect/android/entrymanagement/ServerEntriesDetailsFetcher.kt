@@ -16,25 +16,13 @@
 package org.odk.collect.android.entrymanagement
 
 import org.odk.collect.android.openrosa.OpenRosaEntrySource
-import org.odk.collect.android.openrosa.OpenRosaFormSource
-import org.odk.collect.android.utilities.FormUtils
 import org.odk.collect.android.utilities.WebCredentialsUtils
-import org.odk.collect.forms.Form
-import org.odk.collect.forms.FormSource
-import org.odk.collect.forms.FormSourceException
-import org.odk.collect.forms.FormsRepository
-import org.odk.collect.forms.ManifestFile
-import org.odk.collect.forms.MediaFile
 import org.odk.collect.forms.entries.EntriesRepository
-import org.odk.collect.forms.entries.Entry
 import org.odk.collect.forms.entries.EntrySource
 import org.odk.collect.forms.entries.EntrySourceException
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys.KEY_METADATA_PHONENUMBER
-import org.odk.collect.shared.strings.Md5.getMd5Hash
-import timber.log.Timber
 import java.io.File
-import javax.inject.Inject
 
 /**
  * Open to allow mocking (used in existing Java tests)
@@ -54,26 +42,18 @@ open class ServerEntriesDetailsFetcher(
 
     @Throws(EntrySourceException::class)
     open fun fetchEntryDetails(): List<ServerEntryDetails> {
-        val username = settingsProvider.getUnprotectedSettings().getString(KEY_METADATA_PHONENUMBER);
+        val username = settingsProvider.getUnprotectedSettings().getString(KEY_METADATA_PHONENUMBER)
         val entryList = entrySource.fetchEntryListURL(username)
         return entryList.map { listItem ->
 
-            val entries = entriesRepository.getAllByInstanceId(listItem.instanceId)
-            val thisEntryAlreadyDownloaded = entries.isNotEmpty()
-            val isNewerEntryVersionAvailable = listItem.hash.let {
-                if (it == null) {
-                    false
-                } else if (thisEntryAlreadyDownloaded) {
-                    val existingEntry = getEntryByHash(it)
-                    if (existingEntry == null || existingEntry.isDeleted) {
-                        true
-                    }else {
-                        false
-                    }
-                } else {
-                    false
+            val downloadedEntries = entriesRepository.getAllByInstanceId(listItem.instanceId)
+                .filter {
+                    val file = File(it.entryFilePath)
+                    !it.isDeleted && file.isFile && file.length() > 0L
                 }
-            }
+            val thisEntryAlreadyDownloaded = downloadedEntries.isNotEmpty()
+            val isNewerEntryVersionAvailable = thisEntryAlreadyDownloaded && listItem.hash != null &&
+                downloadedEntries.none { it.getMD5Hash() == listItem.hash }
 
             ServerEntryDetails(
                 listItem.displayName,
@@ -92,9 +72,5 @@ open class ServerEntriesDetailsFetcher(
                 isNewerEntryVersionAvailable,
             )
         }
-    }
-
-    private fun getEntryByHash(hash: String): Entry? {
-        return entriesRepository.getOneByMd5Hash(hash)
     }
 }

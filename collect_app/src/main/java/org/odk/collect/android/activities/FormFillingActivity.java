@@ -92,6 +92,7 @@ import org.odk.collect.android.audio.AudioRecordingControllerFragment;
 import org.odk.collect.android.audio.M4AAppender;
 import org.odk.collect.android.backgroundwork.InstanceSubmitScheduler;
 import org.odk.collect.android.entities.EntitiesRepositoryProvider;
+import org.odk.collect.android.entrymanagement.EntryFormResolver;
 import org.odk.collect.android.exception.JavaRosaException;
 import org.odk.collect.android.external.EntriesContract;
 import org.odk.collect.android.external.FormsContract;
@@ -151,6 +152,7 @@ import org.odk.collect.android.storage.StoragePathProvider;
 import org.odk.collect.android.storage.StorageSubdirectory;
 import org.odk.collect.android.tasks.FormLoaderTask;
 import org.odk.collect.android.tasks.SaveFormIndexTask;
+import org.odk.collect.android.tasks.SaveFormToDisk;
 import org.odk.collect.android.tasks.SavePointTask;
 import org.odk.collect.android.utilities.ApplicationConstants;
 import org.odk.collect.android.utilities.ContentUriHelper;
@@ -703,7 +705,14 @@ public class FormFillingActivity extends LocalizedActivity implements AnimationL
                     formEntryViewModel.refresh();
                 } else {
                     Timber.w("Reloading form and restoring state.");
-                    formLoaderTask = new FormLoaderTask(instancePath, startingXPath, waitingXPath, formEntryControllerFactory);
+                    String downloadedEntryPath = getUnsavedEntryPathToRestore();
+                    if (downloadedEntryPath != null) {
+                        // The correction was never saved and no savepoint exists, so reload the
+                        // downloaded answers instead of opening a blank form.
+                        instancePath = downloadedEntryPath;
+                    }
+                    formLoaderTask = new FormLoaderTask(instancePath, startingXPath, waitingXPath, formEntryControllerFactory,
+                            instancePath != null && instanceFileIsInEntriesDirectory(new File(instancePath)));
                     showIfNotShowing(FormLoadingDialogFragment.class, getSupportFragmentManager());
                     formLoaderTask.execute(formPath);
                 }
@@ -751,13 +760,14 @@ public class FormFillingActivity extends LocalizedActivity implements AnimationL
 
             instancePath = entry.getEntryFilePath();
 
-            List<Form> candidateForms = getCandidateForms(entry.getFormId(), entry.getFormVersion());
-            if (candidateForms.isEmpty()) {
+            // Must match the form SaveFormToDisk records for this entry.
+            Form entryForm = EntryFormResolver.resolve(formsRepository, entry.getFormId(), entry.getFormVersion());
+            if (entryForm == null) {
                 showFormLoadErrorAndExit(getString(R.string.parent_form_not_present, entry.getFormId()));
                 return;
             }
 
-            formPath = candidateForms.get(0).getFormFilePath();
+            formPath = entryForm.getFormFilePath();
         } else if (uriMimeType != null && uriMimeType.equals(FormsContract.CONTENT_ITEM_TYPE)) {
             Form form = formsRepositoryProvider.get().get(ContentUriHelper.getIdFromUri(uri));
             formPath = form.getFormFilePath();
@@ -771,7 +781,8 @@ public class FormFillingActivity extends LocalizedActivity implements AnimationL
             instancePath = loadSavePoint();
         }
 
-        formLoaderTask = new FormLoaderTask(instancePath, null, null, formEntryControllerFactory);
+        formLoaderTask = new FormLoaderTask(instancePath, null, null, formEntryControllerFactory,
+                EntriesContract.CONTENT_ITEM_TYPE.equals(uriMimeType));
         formLoaderTask.setFormLoaderListener(this);
         showIfNotShowing(FormLoadingDialogFragment.class, getSupportFragmentManager());
         formLoaderTask.execute(formPath);
@@ -2313,6 +2324,34 @@ public class FormFillingActivity extends LocalizedActivity implements AnimationL
             showLongToast(this, R.string.loading_form_failed);
             exit();
         }
+    }
+
+    /**
+     * When a downloaded entry is being corrected, its answers are written to a new instance file
+     * only on the first save. If Android kills the app before that and before a savepoint is
+     * written, returns the downloaded entry's file so its answers can be reloaded; otherwise null.
+     */
+    @Nullable
+    private String getUnsavedEntryPathToRestore() {
+        Uri uri = getIntent() != null ? getIntent().getData() : null;
+        if (uri == null || !EntriesContract.CONTENT_ITEM_TYPE.equals(getContentResolver().getType(uri))) {
+            return null;
+        }
+
+        if (instancePath != null) {
+            File instanceFile = new File(instancePath);
+            if (instanceFile.exists() || SaveFormToDisk.getSavepointFile(instanceFile.getName()).exists()) {
+                return null;
+            }
+        }
+
+        Entry entry = new EntriesRepositoryProvider(Collect.getInstance()).get().get(ContentUriHelper.getIdFromUri(uri));
+        if (entry == null) {
+            return null;
+        }
+
+        File entryFile = new File(entry.getEntryFilePath());
+        return entryFile.isFile() && entryFile.length() > 0 ? entryFile.getAbsolutePath() : null;
     }
 
     private boolean instanceFileIsInEntriesDirectory(File instanceFile) {

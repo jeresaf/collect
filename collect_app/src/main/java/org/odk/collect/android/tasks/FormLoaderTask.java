@@ -83,6 +83,7 @@ public class FormLoaderTask extends AsyncTask<String, String, FormLoaderTask.FEC
     private String instancePath;
     private final String xpath;
     private final String waitingXPath;
+    private final boolean loadDownloadedEntry;
     private FormEntryControllerFactory formEntryControllerFactory;
     private boolean pendingActivityResult;
     private int requestCode;
@@ -116,7 +117,12 @@ public class FormLoaderTask extends AsyncTask<String, String, FormLoaderTask.FEC
     FECWrapper data;
 
     public FormLoaderTask(String instancePath, String xpath, String waitingXPath, FormEntryControllerFactory formEntryControllerFactory) {
+        this(instancePath, xpath, waitingXPath, formEntryControllerFactory, false);
+    }
+
+    public FormLoaderTask(String instancePath, String xpath, String waitingXPath, FormEntryControllerFactory formEntryControllerFactory, boolean loadDownloadedEntry) {
         this.instancePath = instancePath;
+        this.loadDownloadedEntry = loadDownloadedEntry;
         this.xpath = xpath;
         this.waitingXPath = waitingXPath;
         this.formEntryControllerFactory = formEntryControllerFactory;
@@ -326,23 +332,30 @@ public class FormLoaderTask extends AsyncTask<String, String, FormLoaderTask.FEC
         if (instancePath != null) {
             File instanceXml = new File(instancePath);
 
-            // Use the savepoint file only if it's newer than the last manual save
-            final File savepointFile = SaveFormToDisk.getSavepointFile(instanceXml.getName());
-            if (savepointFile.exists()
-                    && savepointFile.lastModified() > instanceXml.lastModified()) {
-                usedSavepoint = true;
-                instanceXml = savepointFile;
-                Timber.w("Loading instance from savepoint file: %s",
-                        savepointFile.getAbsolutePath());
+            if (!loadDownloadedEntry) {
+                // Use the savepoint file only if it's newer than the last manual save.
+                File savepointFile = SaveFormToDisk.getSavepointFile(instanceXml.getName());
+                if (savepointFile.exists() && savepointFile.lastModified() > instanceXml.lastModified()) {
+                    usedSavepoint = true;
+                    instanceXml = savepointFile;
+                    Timber.w("Loading instance from savepoint file: %s", savepointFile.getAbsolutePath());
+                }
+            } else if (!instanceXml.isFile() || instanceXml.length() == 0) {
+                throw new IOException(getLocalizedString(Collect.getInstance(), R.string.entry_file_missing_message));
             }
 
-            if (instanceXml.exists()) {
+            if (loadDownloadedEntry || instanceXml.exists()) {
                 // This order is important. Import data, then initialize.
                 try {
                     Timber.i("Importing data");
                     publishProgress(getLocalizedString(Collect.getInstance(), R.string.survey_loading_reading_data_message));
                     importData(instanceXml, fec);
-                    EditedInstancePreloadUpdater.updatePropertyPreloads(formDef);
+                    // A rejected entry is a correction of someone's submitted record, so it keeps the
+                    // submitter's metadata. Forms derive the record's admin units (and so its village
+                    // choices) from it; replacing it with the current user's would blank the village.
+                    if (!loadDownloadedEntry) {
+                        EditedInstancePreloadUpdater.updatePropertyPreloads(formDef);
+                    }
                     formDef.initialize(false, instanceInit);
                 } catch (IOException | RuntimeException e) {
                     // Skip a savepoint file that is corrupted or 0-sized

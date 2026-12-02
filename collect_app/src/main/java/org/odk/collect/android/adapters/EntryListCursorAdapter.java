@@ -26,10 +26,15 @@ import android.widget.TextView;
 
 import org.odk.collect.android.R;
 import org.odk.collect.android.database.entries.DatabaseEntryColumns;
+import org.odk.collect.android.entrymanagement.EntryFormResolver;
+import org.odk.collect.android.entrymanagement.EntryLocationReader;
 import org.odk.collect.android.external.EntryProvider;
+import org.odk.collect.android.storage.StoragePathProvider;
+import org.odk.collect.android.storage.StorageSubdirectory;
 import org.odk.collect.android.utilities.FormsRepositoryProvider;
 import org.odk.collect.forms.Form;
 import org.odk.collect.forms.entries.Entry;
+import org.odk.collect.shared.PathUtils;
 
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -58,6 +63,12 @@ public class EntryListCursorAdapter extends SimpleCursorAdapter {
 
         setUpSubtext(view);
 
+        String formId = getCursor().getString(getCursor().getColumnIndex(DatabaseEntryColumns.JR_FORM_ID));
+        String formVersion = getCursor().getString(getCursor().getColumnIndex(DatabaseEntryColumns.JR_VERSION));
+        Form form = EntryFormResolver.resolve(new FormsRepositoryProvider(context.getApplicationContext()).get(), formId, formVersion);
+
+        setUpLocation(view, form);
+
         // Some form lists never contain disabled items; if so, we're done.
         // Update: This only seems to be the case in Edit Saved Forms and it's not clear why...
         if (!shouldCheckDisabled) {
@@ -66,34 +77,6 @@ public class EntryListCursorAdapter extends SimpleCursorAdapter {
 
         boolean formExists = false;
         boolean isFormEncrypted = false;
-
-        String formId = getCursor().getString(getCursor().getColumnIndex(DatabaseEntryColumns.JR_FORM_ID));
-        String formVersion = getCursor().getString(getCursor().getColumnIndex(DatabaseEntryColumns.JR_VERSION));
-        Form form = new FormsRepositoryProvider(context.getApplicationContext()).get().getLatestByFormIdAndVersion(formId, formVersion);
-
-        Timber.i("formId is %s", formId);
-        Timber.i("formVersion is %s", formVersion);
-
-        //Check using formID only
-        if (form == null) {
-            Timber.i("Form is initially null, Check using formID only");
-            form = new FormsRepositoryProvider(context.getApplicationContext()).get().getLatestByFormId(formId);
-            //deprecated fix
-            //check with spaces replaced with underscores
-            if (form == null) {
-                Timber.i("Form is still null, check with spaces replaced with underscores");
-                form = new FormsRepositoryProvider(context.getApplicationContext()).get().getLatestByFormId(formId.replace(" ", "_"));
-                //check with underscores replaced with spaces
-                if (form == null) {
-                    Timber.i("Form is still null, check with underscores replaced with spaces");
-                    form = new FormsRepositoryProvider(context.getApplicationContext()).get().getLatestByFormId(formId.replace("_", " "));
-                }
-            }
-            if (form != null) {
-                Timber.i("FormId is %s", form.getFormId());
-                Timber.i("formVersion is %s", form.getVersion());
-            }
-        }
 
         Timber.i("Form is null again? %b", form == null);
 
@@ -160,6 +143,26 @@ public class EntryListCursorAdapter extends SimpleCursorAdapter {
         formSubtitle.setAlpha(0.38f);
         disabledCause.setAlpha(0.38f);
         imageView.setAlpha(0.38f);
+    }
+
+    private void setUpLocation(View view, Form form) {
+        TextView locationView = view.findViewById(R.id.entry_location);
+        if (locationView == null) {
+            return;
+        }
+
+        String relativePath = getCursor().getString(getCursor().getColumnIndex(DatabaseEntryColumns.ENTRY_FILE_PATH));
+        String location = null;
+        if (relativePath != null) {
+            String entriesPath = new StoragePathProvider().getOdkDirPath(StorageSubdirectory.ENTRIES);
+            location = EntryLocationReader.describe(
+                    PathUtils.getAbsoluteFilePath(entriesPath, relativePath),
+                    form != null ? form.getFormMediaPath() : null
+            );
+        }
+
+        locationView.setText(location);
+        locationView.setVisibility(location != null ? View.VISIBLE : View.GONE);
     }
 
     private void setUpSubtext(View view) {

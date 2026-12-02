@@ -16,7 +16,12 @@ package org.odk.collect.android.tasks;
 
 import android.os.AsyncTask;
 
+import androidx.annotation.Nullable;
+
+import org.odk.collect.android.entrymanagement.EntryCorrectionReopener;
 import org.odk.collect.android.instancemanagement.InstanceDeleter;
+import org.odk.collect.forms.entries.EntriesRepository;
+import org.odk.collect.forms.instances.Instance;
 import org.odk.collect.forms.instances.InstancesRepository;
 import org.odk.collect.android.listeners.DeleteInstancesListener;
 import org.odk.collect.forms.FormsRepository;
@@ -38,10 +43,22 @@ public class DeleteInstancesTask extends AsyncTask<Long, Integer, Integer> {
 
     private final InstancesRepository instancesRepository;
     private final FormsRepository formsRepository;
+    @Nullable
+    private final EntryCorrectionReopener entryCorrectionReopener;
 
     public DeleteInstancesTask(InstancesRepository instancesRepository, FormsRepository formsRepository) {
+        this(instancesRepository, formsRepository, null);
+    }
+
+    /**
+     * Pass an entries repository when the user deletes forms, so that deleting an unsent
+     * correction lists its downloaded entry under "Entries with issues" again.
+     */
+    public DeleteInstancesTask(InstancesRepository instancesRepository, FormsRepository formsRepository,
+                               @Nullable EntriesRepository entriesRepository) {
         this.instancesRepository = instancesRepository;
         this.formsRepository = formsRepository;
+        this.entryCorrectionReopener = entriesRepository != null ? new EntryCorrectionReopener(entriesRepository) : null;
     }
 
     @Override
@@ -61,6 +78,12 @@ public class DeleteInstancesTask extends AsyncTask<Long, Integer, Integer> {
                 break;
             }
             try {
+                if (entryCorrectionReopener != null) {
+                    Instance instance = instancesRepository.get(param);
+                    if (instance != null) {
+                        entryCorrectionReopener.reopenEntryFor(instance);
+                    }
+                }
                 instanceDeleter.delete(param);
                 deleted++;
 

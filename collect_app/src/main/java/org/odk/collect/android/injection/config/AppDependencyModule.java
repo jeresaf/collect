@@ -222,8 +222,8 @@ public class AppDependencyModule {
     }
 
     @Provides
-    public EntryDownloader providesEntryDownloader(EntrySourceProvider entrySourceProvider, EntriesRepositoryProvider entriesRepositoryProvider, StoragePathProvider storagePathProvider, Supplier<Long> clock) {
-        return new ServerEntryDownloader(entrySourceProvider.get(), entriesRepositoryProvider.get(), new File(storagePathProvider.getOdkDirPath(StorageSubdirectory.CACHE)), storagePathProvider.getOdkDirPath(StorageSubdirectory.ENTRIES), clock);
+    public EntryDownloader providesEntryDownloader(EntrySourceProvider entrySourceProvider, EntriesRepositoryProvider entriesRepositoryProvider, StoragePathProvider storagePathProvider) {
+        return new ServerEntryDownloader(entrySourceProvider.get(), entriesRepositoryProvider.get(), storagePathProvider.getOdkDirPath(StorageSubdirectory.ENTRIES));
     }
 
     @Provides

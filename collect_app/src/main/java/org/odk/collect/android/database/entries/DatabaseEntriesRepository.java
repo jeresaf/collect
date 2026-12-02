@@ -42,6 +42,7 @@ import org.odk.collect.android.database.DatabaseConnection;
 import org.odk.collect.android.database.DatabaseConstants;
 import org.odk.collect.android.database.forms.DatabaseFormColumns;
 import org.odk.collect.android.database.instances.InstanceDatabaseMigrator;
+import org.odk.collect.android.utilities.FileUtils;
 import org.odk.collect.forms.Form;
 import org.odk.collect.forms.entries.EntriesRepository;
 import org.odk.collect.forms.entries.Entry;
@@ -169,7 +170,9 @@ public final class DatabaseEntriesRepository implements EntriesRepository {
                 new String[]{String.valueOf(id)}
         );
 
-        deleteEntryFiles(entry);
+        if (entry != null) {
+            deleteEntryFiles(entry);
+        }
     }
 
     @Override
@@ -332,7 +335,17 @@ public final class DatabaseEntriesRepository implements EntriesRepository {
     }
 
     private void deleteEntryFiles(Entry entry) {
-        DirectoryUtils.deleteDirectory(new File(entry.getEntryFilePath()).getParentFile());
+        File entryFile = new File(entry.getEntryFilePath());
+        File parent = entryFile.getParentFile();
+        File entriesDir = new File(entriesPath);
+        if (parent != null && entriesDir.equals(parent.getParentFile())) {
+            // Each download has its own folder directly inside the entries directory.
+            DirectoryUtils.deleteDirectory(parent);
+        } else {
+            // Older downloads stored their XML directly in the shared entries directory. Never
+            // delete a shared folder here: it would remove every other entry's answers.
+            FileUtils.deleteAndReport(entryFile);
+        }
     }
 
     private static List<Entry> getEntriesFromCursor(Cursor cursor, String entriesPath) {

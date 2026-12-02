@@ -8,6 +8,7 @@ import org.odk.collect.analytics.Analytics
 import org.odk.collect.android.R
 import org.odk.collect.android.activities.FormFillingActivity
 import org.odk.collect.android.analytics.AnalyticsEvents
+import org.odk.collect.android.entrymanagement.EntryFormResolver
 import org.odk.collect.android.injection.DaggerUtils
 import org.odk.collect.android.instancemanagement.InstanceDeleter
 import org.odk.collect.android.projects.CurrentProjectProvider
@@ -135,24 +136,17 @@ class FormUriActivity : LocalizedActivity() {
             } ?: false
 
             EntriesContract.CONTENT_ITEM_TYPE -> entriesRepositoryProvider.get().get(ContentUriHelper.getIdFromUri(uri))?.let {
-                if (!File(it.entryFilePath).exists()) {
-                    displayErrorDialog(getString(R.string.instance_deleted_message))
+                val entryFile = File(it.entryFilePath)
+                if (!entryFile.isFile || entryFile.length() == 0L) {
+                    displayErrorDialog(getString(R.string.entry_file_missing_message))
                     return false
                 }
 
-                var candidateForms = formsRepositoryProvider.get().getAllByFormIdAndVersion(it.formId, it.formVersion)
+                // Same lookup FormFillingActivity and SaveFormToDisk use for entries.
+                val formsRepository = formsRepositoryProvider.get()
+                val entryForm = EntryFormResolver.resolve(formsRepository, it.formId, it.formVersion)
 
-                if (candidateForms.isEmpty()) {
-                    candidateForms = formsRepositoryProvider.get().getAllByFormId(it.formId)
-                    if (candidateForms.isEmpty()) {
-                        candidateForms = formsRepositoryProvider.get().getAllByFormId(it.formId.replace(" ", "_"))
-                        if (candidateForms.isEmpty()) {
-                            candidateForms = formsRepositoryProvider.get().getAllByFormId(it.formId.replace("_", " "))
-                        }
-                    }
-                }
-
-                if (candidateForms.isEmpty()) {
+                if (entryForm == null) {
                     val version = if (it.formVersion == null) {
                         ""
                     } else {
@@ -161,7 +155,7 @@ class FormUriActivity : LocalizedActivity() {
 
                     displayErrorDialog(getString(R.string.parent_form_not_present, "${it.formId}$version"))
                     return false
-                } else if (candidateForms.count { form: Form -> !form.isDeleted } > 1) {
+                } else if (formsRepository.getAllNotDeletedByFormIdAndVersion(entryForm.formId, entryForm.version).size > 1) {
                     displayErrorDialog(getString(R.string.survey_multiple_forms_error))
                     return false
                 }

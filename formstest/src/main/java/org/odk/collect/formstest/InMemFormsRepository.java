@@ -53,6 +53,12 @@ public class InMemFormsRepository implements FormsRepository {
 
     @Nullable
     @Override
+    public Form getLatestByFormId(String formId) {
+        return getAllByFormId(formId).stream().max(Comparator.comparingLong(Form::getDate)).orElse(null);
+    }
+
+    @Nullable
+    @Override
     public Form getOneByMd5Hash(@NotNull String hash) {
         if (hash == null) {
             throw new IllegalArgumentException("null hash");

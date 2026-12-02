@@ -42,6 +42,7 @@ import org.odk.collect.analytics.Analytics;
 import org.odk.collect.android.R;
 import org.odk.collect.android.application.Collect;
 import org.odk.collect.android.database.instances.DatabaseInstanceColumns;
+import org.odk.collect.android.entrymanagement.EntryFormResolver;
 import org.odk.collect.android.exception.EncryptionException;
 import org.odk.collect.android.external.EntriesContract;
 import org.odk.collect.android.external.InstancesContract;
@@ -224,7 +225,7 @@ public class SaveFormToDisk {
                     throw new IllegalStateException("Entry not found for URI: " + uri);
                 }
 
-                form = new FormsRepositoryProvider(Collect.getInstance()).get().getLatestByFormIdAndVersion(entry.getFormId(), entry.getFormVersion());
+                form = EntryFormResolver.resolve(new FormsRepositoryProvider(Collect.getInstance()).get(), entry.getFormId(), entry.getFormVersion());
             } else {
                 form = new FormsRepositoryProvider(Collect.getInstance()).get().get(ContentUriHelper.getIdFromUri(uri));
             }
@@ -340,7 +341,7 @@ public class SaveFormToDisk {
     /**
      * Return the savepoint file for a given instance.
      */
-    static File getSavepointFile(String instanceName) {
+    public static File getSavepointFile(String instanceName) {
         File tempDir = new File(new StoragePathProvider().getOdkDirPath(StorageSubdirectory.CACHE));
         return new File(tempDir, instanceName + ".save");
     }

@@ -15,6 +15,16 @@
         tools:text="All widgets" />
 
     <TextView
+        android:id="@+id/entry_location"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/margin_extra_small"
+        android:textAppearance="@style/TextAppearance.Collect.Body1"
+        android:visibility="gone"
+        tools:text="NIVA CELL · AWINDIRI WARD"
+        tools:visibility="visible" />
+
+    <TextView
         android:id="@+id/form_subtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

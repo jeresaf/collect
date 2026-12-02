@@ -49,6 +49,7 @@ import org.odk.collect.android.injection.DaggerUtils;
 import org.odk.collect.android.listeners.DeleteInstancesListener;
 import org.odk.collect.android.projects.CurrentProjectProvider;
 import org.odk.collect.android.tasks.DeleteInstancesTask;
+import org.odk.collect.android.utilities.EntriesRepositoryProvider;
 import org.odk.collect.android.utilities.FormsRepositoryProvider;
 import org.odk.collect.android.utilities.InstancesRepositoryProvider;
 import org.odk.collect.android.views.DayNightProgressDialog;
@@ -77,6 +78,9 @@ public class SavedFormListFragment extends FileManagerFragment implements Delete
 
     @Inject
     FormsRepositoryProvider formsRepositoryProvider;
+
+    @Inject
+    EntriesRepositoryProvider entriesRepositoryProvider;
 
     @Inject
     CurrentProjectProvider currentProjectProvider;
@@ -192,7 +196,7 @@ public class SavedFormListFragment extends FileManagerFragment implements Delete
             progressDialog.setCancelable(false);
             progressDialog.show();
 
-            deleteInstancesTask = new DeleteInstancesTask(instancesRepositoryProvider.get(), formsRepositoryProvider.get());
+            deleteInstancesTask = new DeleteInstancesTask(instancesRepositoryProvider.get(), formsRepositoryProvider.get(), entriesRepositoryProvider.get());
             deleteInstancesTask.setDeleteListener(this);
             deleteInstancesTask.execute(getCheckedIdObjects());
         } else {

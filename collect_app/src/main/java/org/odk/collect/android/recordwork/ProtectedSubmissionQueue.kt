@@ -19,8 +19,8 @@ internal class ProtectedSubmissionQueue(private val root: File) {
 
     fun list(projectId: String, actorContextSha256: String): List<Entry> =
         synchronized(ProtectedDraftComponentLock.monitor) {
-            require(projectId.matches(Regex("[A-Za-z0-9_-]{1,128}")) &&
-                actorContextSha256.matches(Regex("[0-9a-f]{64}")))
+            require(projectId.matches(PROJECT_ID_PATTERN) &&
+                actorContextSha256.matches(ACTOR_HASH_PATTERN))
             val base = root.canonicalFile
             require(base.isDirectory)
             val vaultRoot = File(base, QuarantinedWorkDraftVault.VAULT_DIRECTORY)
@@ -41,7 +41,7 @@ internal class ProtectedSubmissionQueue(private val root: File) {
                     if (!ProtectedReentryWork.eligible(b)) continue
                     val state = runCatching { state(base, b) }.getOrElse { State.UNAVAILABLE }
                     if (state != null) {
-                        val bound = state in setOf(State.BOUND_STATUS_REQUIRED, State.RECEIPT_RECHECK) &&
+                        val bound = state in BOUND_CHECK_STATES &&
                             runCatching { ProtectedSubmissionAttemptGuard.hasBoundAttempt(base, b) }.getOrDefault(false)
                         result.add(Entry(b.workId, state, bound))
                     }
@@ -99,5 +99,8 @@ internal class ProtectedSubmissionQueue(private val root: File) {
 
     companion object {
         private const val MAX_DIRECTORIES = 1024
+        private val PROJECT_ID_PATTERN = Regex("[A-Za-z0-9_-]{1,128}")
+        private val ACTOR_HASH_PATTERN = Regex("[0-9a-f]{64}")
+        private val BOUND_CHECK_STATES = setOf(State.BOUND_STATUS_REQUIRED, State.RECEIPT_RECHECK)
     }
 }

@@ -59,7 +59,7 @@ import javax.net.ssl.TrustManagerFactory
  */
 @RunWith(AndroidJUnit4::class)
 class ConfiguredRecordPreparationUiTest {
-    private val rule = CollectTestRule(useDemoProject = false, awaitFirstLaunchWindowFocus = true)
+    private val rule = CollectTestRule(false)
     private val dependencies = TestDependencies()
 
     // Espresso's failure screenshot invokes StrictMode.noteSlowCall on the

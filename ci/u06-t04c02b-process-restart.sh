@@ -5,6 +5,32 @@ set -euo pipefail
 APP_ID=org.jeresaf.datacollector.android
 CLASS=org.odk.collect.android.recordwork.ConnectedRestartDraftBoundaryTest
 
+# Acquire and compile before executing any stateful instrumentation. Retry
+# only recognized dependency-download throttling, never test failures.
+build_with_rate_limit_retry() {
+  local log="$1"
+  shift
+  local attempt status
+  for attempt in 1 2 3; do
+    if ./gradlew "$@" --no-daemon --stacktrace >"$log" 2>&1; then
+      return 0
+    else
+      status=$?
+    fi
+    if [[ "$attempt" == 3 ]] ||
+       ! grep -Eq 'Received status code 429 from server|HTTP Status: 429|429 Too Many Requests' "$log" ||
+       ! grep -Eq 'Could not (GET|HEAD|resolve|get resource)' "$log"; then
+      echo "::error::Gradle build failed (attempt $attempt, exit $status)"
+      return "$status"
+    fi
+    echo "Dependency acquisition throttled; retrying build only (attempt $attempt)"
+    sleep "$((attempt * 30))"
+  done
+}
+
+build_with_rate_limit_retry /tmp/u06-initial-build.log \
+  :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest
+
 ./gradlew :collect_app:connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest,org.odk.collect.android.recordwork.ConnectedRecordDiscoveryTest,org.odk.collect.android.recordwork.ConnectedStaleWorkRecoveryTest,org.odk.collect.android.recordwork.ConnectedRecoveryUiDenialTest \
   --no-daemon --stacktrace
@@ -82,7 +108,7 @@ fi
 if [[ "${U06_ACK_PROFILE:-acknowledged}" == bound-amendment* ]]; then
   bound_property+=(-PCOLLECT_PROTECTED_AMENDMENTS=true)
 fi
-./gradlew :collect_app:installDebug "${bound_property[@]}" --no-daemon --stacktrace >/tmp/u06-ui-debug-install.log 2>&1 || {
+build_with_rate_limit_retry /tmp/u06-ui-debug-install.log :collect_app:installDebug "${bound_property[@]}" || {
   echo "::error::Ephemeral-CA debug APK rebuild/install failed"
   tail -n 60 /tmp/u06-ui-debug-install.log
   exit 1

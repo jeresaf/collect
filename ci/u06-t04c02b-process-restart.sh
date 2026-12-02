@@ -21,6 +21,16 @@ build_with_rate_limit_retry() {
        ! grep -Eq 'Received status code 429 from server|HTTP Status: 429|429 Too Many Requests' "$log" ||
        ! grep -Eq 'Could not (GET|HEAD|resolve|get resource)' "$log"; then
       echo "::error::Gradle build failed (attempt $attempt, exit $status)"
+      if grep -Eq 'Received status code 429 from server|HTTP Status: 429|429 Too Many Requests' "$log"; then
+        echo "Gradle diagnostic: HTTP 429 observed"
+      fi
+      # Report fixed classifications without exposing repository URLs or credentials.
+      if grep -Eq 'Could not (GET|HEAD|resolve|get resource)' "$log"; then
+        echo "Gradle diagnostic: dependency resolution failure observed"
+      fi
+      if grep -Eq '^BUILD FAILED' "$log"; then
+        echo "Gradle diagnostic: build failure marker observed"
+      fi
       return "$status"
     fi
     echo "Dependency acquisition throttled; retrying build only (attempt $attempt)"

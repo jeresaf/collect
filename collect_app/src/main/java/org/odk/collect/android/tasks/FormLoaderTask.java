@@ -193,7 +193,7 @@ public class FormLoaderTask extends AsyncTask<String, String, FormLoaderTask.FEC
         try {
             Timber.i("Initializing form.");
             final long start = System.currentTimeMillis();
-            usedSavepoint = initializeForm(formDef, fec);
+            usedSavepoint = initializeForm(formDef, fec, formXml);
             Timber.i("Form initialized in %.3f seconds.", (System.currentTimeMillis() - start) / 1000F);
         } catch (IOException | RuntimeException e) {
             Timber.e(e);
@@ -325,7 +325,7 @@ public class FormLoaderTask extends AsyncTask<String, String, FormLoaderTask.FEC
         }
     }
 
-    private boolean initializeForm(FormDef formDef, FormEntryController fec) throws IOException {
+    private boolean initializeForm(FormDef formDef, FormEntryController fec, File formXml) throws IOException {
         final InstanceInitializationFactory instanceInit = new InstanceInitializationFactory();
         boolean usedSavepoint = false;
 
@@ -353,10 +353,16 @@ public class FormLoaderTask extends AsyncTask<String, String, FormLoaderTask.FEC
                     // A rejected entry is a correction of someone's submitted record, so it keeps the
                     // submitter's metadata. Forms derive the record's admin units (and so its village
                     // choices) from it; replacing it with the current user's would blank the village.
+                    SubmittedPulldataPreserver pulldataPreserver = null;
                     if (!loadDownloadedEntry) {
                         EditedInstancePreloadUpdater.updatePropertyPreloads(formDef);
+                    } else {
+                        pulldataPreserver = SubmittedPulldataPreserver.capture(formDef, formXml);
                     }
                     formDef.initialize(false, instanceInit);
+                    if (pulldataPreserver != null) {
+                        pulldataPreserver.restore();
+                    }
                 } catch (IOException | RuntimeException e) {
                     // Skip a savepoint file that is corrupted or 0-sized
                     if (usedSavepoint && !(e.getCause() instanceof XPathTypeMismatchException)) {

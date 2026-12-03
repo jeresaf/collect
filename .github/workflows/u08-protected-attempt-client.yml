@@ -6,6 +6,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+# Supersede only cleanup-branch runs, without cancelling historical evidence
+# runs or cross-repository PRs. Contract and connected workflows stay separate.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' }}
+
 permissions:
   contents: read
 
@@ -40,6 +46,8 @@ jobs:
           assert s.count("mavenCentral()") == 2
           p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
           PY
+      - name: Resolve unit test runtime dependencies before executing tests
+        run: bash ci/u08-contract-dependency-preflight.sh
       - name: Client contract and existing recovery regressions
         run: |
           chmod +x gradlew

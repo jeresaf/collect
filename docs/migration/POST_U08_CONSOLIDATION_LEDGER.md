@@ -19,3 +19,9 @@ Do not equate successful build or individual gate results with exact-pair qualif
 ## Connected dependency preparation
 
 Connected #144 (Android dcfa04cf8edb8e57edab84f6270a717411147db8) completed 11/14: acknowledged, interrupted-upstream and interrupted-upload failed on HTTP 429. Contract #40 failed on the locked Robolectric runtime artifact after three prefetch attempts. The connected workflow now prepares default and opt-in Android build dependencies once, then restores only Gradle module caches into each emulator job. Cache restore is required; all 14 profiles retain their own APK builds, ephemeral CA, database, and stateful instrumentation. No APK or private state is shared. This is a candidate infrastructure change, not yet qualified. Contract runtime acquisition remains independently gated.
+
+## Retained exact-pair qualification checkpoint
+
+Backend 9901008733cae2ee416a59ef42a01367b31843db and Android 75b8f684ccec7c0caffc23f33c3a2587c67e4cf1 passed backend CI #1031 (814 H2, 115 PostgreSQL), Android contract #43 and connected #147 (all 14 profiles, both preparation jobs). Backend production credential candidate 0b2c367ec09036308a8640cbbca02749ce42190c passed #1033. The newer backend 6b6c91b772f3646c4c3a956a6f07c5367ac5b869 adds dependency security assessment. The connected workflow is pinned to this candidate for fresh functional qualification.
+
+C06 remains open: npm install reported 18 vulnerabilities (5 moderate, 10 high, 3 critical); advisory-level triage and scope separation are pending. This repository adds a Gradle lockfile OSV scan. Its findings and Maven/npm findings must be reviewed separately from functional qualification. No automatic dependency upgrades or exclusions are authorized. Scans do not replace physical testing or production deployment approval.

@@ -78,8 +78,62 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+  android-dependency-preparation:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation'))
+    name: Prepare shared Android build dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Android source (exact candidate commit)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.U08_ANDROID_SHA }}
+          persist-credentials: false
+      - name: Install Android SDK and Gradle
+        uses: android-actions/setup-android@v4
+      - name: Install project Android SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] &&
+             [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Select primary Maven Central endpoint on disposable runner
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
+      - name: Restore dependency cache from same or compatible run
+        id: dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ github.run_id }}
+          restore-keys: |
+            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Acquire locked dependencies and build default and opt-in variants
+        run: bash ci/u08-prepare-connected-dependencies.sh
+      - name: Publish dependency cache before releasing emulator jobs
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ github.run_id }}
   real-android-postgres-https:
-    needs: backend-build
+    needs: [backend-build, android-dependency-preparation]
     name: Android PostgreSQL HTTPS (${{ matrix.ack-profile }})
     strategy:
       fail-fast: false
@@ -197,6 +251,8 @@ jobs:
             ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
           fi
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
       - name: Select primary Maven Central endpoint on disposable runner
         run: |
           python3 - <<'PY'
@@ -206,6 +262,15 @@ jobs:
           assert s.count("mavenCentral()") == 2
           p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
           PY
+      - name: Restore prepared Gradle dependency cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ github.run_id }}
+          fail-on-cache-miss: true
       - name: Verify emulator acceleration
         run: |
           test -e /dev/kvm

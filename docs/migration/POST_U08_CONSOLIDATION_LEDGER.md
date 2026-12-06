@@ -15,3 +15,7 @@ C01 repository preparation complete. C02 backend, C03 Android, C04 frontend and 
 ## Acceptance boundaries
 
 Do not equate successful build or individual gate results with exact-pair qualification. Retain historical failures, source pins and checksums. Physical-device and production deployment approval remain deferred. No automatic retries of stateful instrumentation or assertion failures. Never disable verification to obtain a green result.
+
+## Connected dependency preparation
+
+Connected #144 (Android dcfa04cf8edb8e57edab84f6270a717411147db8) completed 11/14: acknowledged, interrupted-upstream and interrupted-upload failed on HTTP 429. Contract #40 failed on the locked Robolectric runtime artifact after three prefetch attempts. The connected workflow now prepares default and opt-in Android build dependencies once, then restores only Gradle module caches into each emulator job. Cache restore is required; all 14 profiles retain their own APK builds, ephemeral CA, database, and stateful instrumentation. No APK or private state is shared. This is a candidate infrastructure change, not yet qualified. Contract runtime acquisition remains independently gated.

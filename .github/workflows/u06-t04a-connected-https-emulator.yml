@@ -89,6 +89,11 @@ jobs:
         with:
           ref: ${{ env.U08_ANDROID_SHA }}
           persist-credentials: false
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Install Android SDK and Gradle
         uses: android-actions/setup-android@v4
       - name: Install project Android SDK
@@ -131,7 +136,7 @@ jobs:
             ~/.gradle/caches/modules-2
             !~/.gradle/caches/modules-2/**/*.lock
             !~/.gradle/caches/modules-2/**/gc.properties
-          key: u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ github.run_id }}
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
   real-android-postgres-https:
     needs: [backend-build, android-dependency-preparation]
     name: Android PostgreSQL HTTPS (${{ matrix.ack-profile }})

@@ -1,0 +1,35 @@
+name: Android dependency security assessment
+
+on:
+  pull_request:
+    branches: [development]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [development]
+  workflow_dispatch:
+  schedule:
+    - cron: '37 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-dependency-security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gradle-audit:
+    name: Locked Gradle dependency vulnerability scan
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@c7c7bcb0773cc4678a674ada03a66cc5c4325476 # v2.6.0
+    with:
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      scan-args: |
+        -r
+        ./
+      upload-sarif: false
+      fail-on-vuln: true
+      runs-on: ubuntu-24.04

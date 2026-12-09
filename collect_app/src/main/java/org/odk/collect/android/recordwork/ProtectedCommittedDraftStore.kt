@@ -44,6 +44,10 @@ internal class ProtectedCommittedDraftStore(
 
     private data class Pointer(val generation: String, val inventoryDigest: String)
 
+    private fun requireCanonicalGeneration(id: String) {
+        require(UUID.fromString(id).toString() == id)
+    }
+
     fun commit(
         projectId: String, binding: QuarantinedWorkDraft, expectedGeneration: String?
     ): ProtectedCommittedDraft {
@@ -315,7 +319,7 @@ internal class ProtectedCommittedDraftStore(
     }
 
     private fun candidateMarker(area: File, id: String): File {
-        require(UUID.fromString(id).toString() == id)
+        requireCanonicalGeneration(id)
         return File(area, ".candidate-" + id + ".aesgcm")
     }
 
@@ -429,7 +433,7 @@ internal class ProtectedCommittedDraftStore(
         })
 
     private fun verifiedGeneration(b: QuarantinedWorkDraft, area: File, p: Pointer) {
-        require(UUID.fromString(p.generation).toString() == p.generation)
+        requireCanonicalGeneration(p.generation)
         val dir = File(area, p.generation)
         require(dir.isDirectory && dir.canonicalFile == dir.absoluteFile)
         require(inventoryDigest(inventory(work(dir, b))) == p.inventoryDigest) {
@@ -445,8 +449,9 @@ internal class ProtectedCommittedDraftStore(
         val clear = cipher.open(file.readBytes(), aad(b))
         try {
             val parts = String(clear, Charsets.UTF_8).split("\n")
-            require(parts.size == 2 && UUID.fromString(parts[0]).toString() == parts[0] &&
-                parts[1].matches(Regex("[0-9a-f]{64}")))
+            require(parts.size == 2)
+            requireCanonicalGeneration(parts[0])
+            require(parts[1].matches(INVENTORY_DIGEST_PATTERN))
             return Pointer(parts[0], parts[1])
         } finally { clear.fill(0) }
     }
@@ -478,6 +483,7 @@ internal class ProtectedCommittedDraftStore(
         private const val MAX_FILES = 256
         private const val MAX_BYTES = 64L * 1024 * 1024
         private const val MAX_GENERATIONS = 8
+        private val INVENTORY_DIGEST_PATTERN = Regex("[0-9a-f]{64}")
         private val ALLOWED = Regex(
             """binding\.properties|mapping-approval\.aesgcm|private-answers\.aesgcm|repeat-row-identities\.aesgcm|image-[0-9a-f]{32}\.aesgcm|repeat-answer-[0-9a-f-]{36}\.aesgcm|repeat-image-[0-9a-f-]{36}-[0-9a-f]{32}\.aesgcm"""
         )

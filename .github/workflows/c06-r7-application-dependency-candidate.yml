@@ -62,7 +62,7 @@ jobs:
           assert s.count("mavenCentral()") == 2
           p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
           PY
-      - name: Resolve selected application configurations via Gradle
+      - name: Resolve exact seeded application configurations with strict Gradle locking
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/c06-r7"
@@ -70,7 +70,8 @@ jobs:
           for attempt in 1 2 3; do
             log="$d/resolve-$attempt.log"
             status=0
-            ./gradlew resolveC06R7ApplicationLocks --update-locks "$(cat "$d/coordinates.txt")" --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
+            python3 ci/application_dependency_candidate.py seed --evidence "$d"
+            ./gradlew resolveC06R7ApplicationLocks --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
             if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
               break
             fi

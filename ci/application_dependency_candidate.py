@@ -49,7 +49,13 @@ OVERRIDE = """    // C06-R7: explicit audited module/configuration dependency ta
     }
 
 """
-RESOLVER = """    tasks.register("resolveC06R7ApplicationLocks") {
+RESOLVER = """    // Qualification only: validate the full seeded graph against strict locking.
+    if (c06R7Targets.isNotEmpty()) {
+        dependencyLocking {
+            lockMode.set(org.gradle.api.artifacts.dsl.LockMode.STRICT)
+        }
+    }
+    tasks.register("resolveC06R7ApplicationLocks") {
         doLast {
             c06R7Targets.keys.sorted().forEach { configName ->
                 val config = configurations.getByName(configName)
@@ -57,7 +63,10 @@ RESOLVER = """    tasks.register("resolveC06R7ApplicationLocks") {
                 val unresolved = config.incoming.resolutionResult.allDependencies
                     .filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
                 check(unresolved.isEmpty()) {
-                    unresolved.joinToString("; ") { it.failure.message ?: it.requested.toString() }
+                    "${project.path}:$configName\\n" + unresolved.joinToString("\\n") {
+                        generateSequence<Throwable>(it.failure) { cause -> cause.cause }
+                            .joinToString(" -> ") { cause -> cause.message ?: cause.javaClass.name }
+                    }
                 }
             }
         }
@@ -79,6 +88,37 @@ def targets(before):
             if before.get(key) in {"1.0.1", "1.0.2"}:
                 result[key] = "1.0.3"
     return result
+
+
+def seed_locks(root, before, expected):
+    """Rewrite only approved configuration versions; Gradle must validate the full graph."""
+    for module in sorted({k[0] for k in expected}):
+        path = root / module
+        lines = path.read_text().splitlines()
+        grouped = collections.defaultdict(set)
+        headers, empty = [], []
+        for line in lines:
+            if not line or line.startswith("#"):
+                headers.append(line)
+                continue
+            if line.startswith("empty="):
+                empty.append(line)
+                continue
+            coordinate, configs = line.split("=", 1)
+            group, artifact, version = coordinate.split(":")
+            component = group + ":" + artifact
+            for config in configs.split(","):
+                key = (module, component, config)
+                if before.get(key) != version:
+                    raise ValueError(f"Unexpected baseline entry: {key}")
+                grouped[(component, expected.get(key, version))].add(config)
+        body = [f"{component}:{version}=" + ",".join(sorted(configs))
+                for (component, version), configs in sorted(grouped.items())]
+        path.write_text("\n".join(headers + body + empty) + "\n")
+    observed = inventory(root)
+    wanted = {**before, **expected}
+    if observed != wanted:
+        raise SystemExit("Candidate seed does not match exact approved lock entries")
 
 
 def compare(before, after):
@@ -109,12 +149,24 @@ def self_test():
     assert compare(before, {k: v for k, v in good.items() if k != a})["violations"]
     assert not targets({f: "1.0.1"})
     assert not targets({a: "33.7.2-android"})
-    print("C06-R7 policy self-tests passed")
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "app").mkdir()
+        lock = root / "app/gradle.lockfile"
+        lock.write_text("# retained header\ncom.google.guava:guava:31.1-android=debugCompileClasspath,releaseRuntimeClasspath\ncom.google.guava:guava:33.7.2-android=debugRuntimeClasspath\nother:dependency:1=releaseRuntimeClasspath\nempty=other\n")
+        original = inventory(root)
+        expected = targets(original)
+        seed_locks(root, original, expected)
+        assert inventory(root) == {**original, **expected}
+        assert "33.7.2-android=debugCompileClasspath,debugRuntimeClasspath,releaseRuntimeClasspath" in lock.read_text()
+        assert lock.read_text().endswith("empty=other\n")
+    print("C06-R7 policy and lock-seed self-tests passed")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["prepare", "verify", "self-test"])
+    p.add_argument("mode", choices=["prepare", "seed", "verify", "self-test"])
     p.add_argument("--evidence", type=Path)
     args = p.parse_args()
     self_test()
@@ -155,6 +207,10 @@ def main():
             s = s.replace(old, new)
         catalog.write_text(s)
         print(f"Selected {len(expected)} configuration-level upgrades")
+    elif args.mode == "seed":
+        before = {tuple(r[:3]): r[3] for r in json.loads((d / "baseline.json").read_text())}
+        seed_locks(Path("."), before, targets(before))
+        print("Exact candidate lock seed validated; strict Gradle resolution still required")
     else:
         before = {tuple(r[:3]): r[3] for r in json.loads((d / "baseline.json").read_text())}
         result = compare(before, inventory(Path(".")))

@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: c06-r6a-netty-candidate-${{ github.ref }}
+  group: c06-r6a-host-candidate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -37,8 +37,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-disabled: true
-      - name: Prepare scoped host-tool candidate
-        run: python3 ci/host_dependency_candidate.py prepare --evidence "$RUNNER_TEMP/c06-r6a"
       - name: Select same repository as qualified connected runs
         run: |
           python3 - <<'PY'
@@ -59,11 +57,35 @@ jobs:
           restore-keys: |
             u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
             u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Prepare scoped host-tool candidate
+        run: |
+          git restore -- build.gradle.kts
+          python3 ci/host_dependency_candidate.py prepare --evidence "$RUNNER_TEMP/c06-r6a"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
       - name: Resolve candidate locks using Gradle
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/c06-r6a"
+          cp build.gradle.kts "$d/resolver-build.gradle.kts"
           for attempt in 1 2 3; do
+            case "$attempt" in
+              1) endpoint=https://repo.maven.apache.org/maven2/ ;;
+              2) endpoint=https://repo1.maven.org/maven2/ ;;
+              3) endpoint=https://maven-central.storage-download.googleapis.com/maven2/ ;;
+            esac
+            python3 - "$d/resolver-build.gradle.kts" "$endpoint" <<'PY'
+          import sys
+          from pathlib import Path
+          source = Path(sys.argv[1]).read_text()
+          assert source.count("https://repo.maven.apache.org/maven2/") == 2
+          Path("build.gradle.kts").write_text(source.replace("https://repo.maven.apache.org/maven2/", sys.argv[2]))
+          PY
             log="$d/resolve-$attempt.log"
             status=0
             ./gradlew resolveC06R6AHostLocks --update-locks "$(cat "$d/coordinates.txt")" --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
@@ -79,6 +101,15 @@ jobs:
           python3 ci/host_dependency_candidate.py verify --evidence "$d"
           git diff --binary -- build.gradle.kts ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
           test -s "$d/candidate.patch"
+          # Use the same Central endpoint that resolved the candidate during subsequent tests.
+          python3 - "$endpoint" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("' + sys.argv[1] + '") }'))
+          PY
           git diff --binary -- ':(glob)**/gradle.lockfile' > "$d/qualified-locks.patch"
       - name: Retain generated patch
         uses: actions/upload-artifact@v4

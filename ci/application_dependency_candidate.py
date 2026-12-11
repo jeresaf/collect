@@ -104,44 +104,91 @@ def targets(before):
     return result
 
 
+RECONCILIATION = Path("config/c06-r7-transitive-reconciliation.tsv")
+RECONCILIATION_COUNTS = {
+    ("remove", "org.checkerframework:checker-qual", "3.43.0"): 418,
+    ("remove", "com.google.code.findbugs:jsr305", "3.0.2"): 407,
+    ("add", "org.jspecify:jspecify", "1.0.1"): 560,
+    ("remove", "org.checkerframework:checker-qual", "3.33.0"): 163,
+    ("remove", "org.checkerframework:checker-qual", "3.12.0"): 67,
+    ("remove", "org.checkerframework:checker-qual", "3.41.0"): 3,
+}
+
+
+def reconcile(before, direct, rows, required_counts):
+    """Accept only exact reviewed preimages in the directly targeted configurations."""
+    changes = dict(direct)
+    direct_configs = {(m, c) for m, _, c in direct}
+    counts = collections.Counter()
+    for line in rows:
+        if not line or line.startswith("#"):
+            continue
+        module, config, operation, component, version = line.split("\t")
+        key = (module, component, config)
+        rule = (operation, component, version)
+        if rule not in required_counts or (module, config) not in direct_configs or key in changes:
+            raise ValueError(f"Unexpected or duplicate reconciliation: {line}")
+        if operation == "remove" and before.get(key) == version:
+            changes[key] = None
+        elif operation == "add" and key not in before:
+            changes[key] = version
+        else:
+            raise ValueError(f"Reconciliation preimage mismatch: {line}")
+        counts[rule] += 1
+    if dict(counts) != required_counts:
+        raise ValueError(f"Reconciliation counts differ: {counts}")
+    return changes
+
+
+def approved_changes(before):
+    direct = targets(before)
+    if len(direct) != 1942 or len({(m, c) for m, _, c in direct}) != 899:
+        raise ValueError("Audited baseline scope changed")
+    result = reconcile(before, direct, RECONCILIATION.read_text().splitlines(), RECONCILIATION_COUNTS)
+    if len(result) != 3560:
+        raise ValueError("Unexpected total approved changes")
+    return result
+
+
+def apply_changes(before, expected):
+    wanted = dict(before)
+    for key, value in expected.items():
+        if value is None:
+            del wanted[key]
+        else:
+            wanted[key] = value
+    return wanted
+
+
 def seed_locks(root, before, expected):
-    """Rewrite only approved configuration versions; Gradle must validate the full graph."""
+    """Rewrite only approved entries, including explicitly reviewed additions/removals."""
+    if inventory(root) != before:
+        raise ValueError("Lock seed baseline mismatch")
+    wanted = apply_changes(before, expected)
     for module in sorted({k[0] for k in expected}):
         path = root / module
         lines = path.read_text().splitlines()
         grouped = collections.defaultdict(set)
-        headers, empty = [], []
-        for line in lines:
-            if not line or line.startswith("#"):
-                headers.append(line)
-                continue
-            if line.startswith("empty="):
-                empty.append(line)
-                continue
-            coordinate, configs = line.split("=", 1)
-            group, artifact, version = coordinate.split(":")
-            component = group + ":" + artifact
-            for config in configs.split(","):
-                key = (module, component, config)
-                if before.get(key) != version:
-                    raise ValueError(f"Unexpected baseline entry: {key}")
-                grouped[(component, expected.get(key, version))].add(config)
+        headers = [line for line in lines if not line or line.startswith("#")]
+        empty = [line for line in lines if line.startswith("empty=")]
+        for (m, component, config), version in wanted.items():
+            if m == module:
+                grouped[(component, version)].add(config)
         body = [f"{component}:{version}=" + ",".join(sorted(configs))
                 for (component, version), configs in sorted(grouped.items())]
         path.write_text("\n".join(headers + body + empty) + "\n")
-    observed = inventory(root)
-    wanted = {**before, **expected}
-    if observed != wanted:
+    if inventory(root) != wanted:
         raise SystemExit("Candidate seed does not match exact approved lock entries")
 
 
-def compare(before, after):
-    expected = targets(before)
+def compare(before, after, expected=None):
+    expected = targets(before) if expected is None else expected
     changes = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
     rows = [{"lockfile": k[0], "component": k[1], "configuration": k[2],
              "scope": scope(k[2]), "old": before.get(k), "new": after.get(k),
-             "expected": expected.get(k)} for k in sorted(changes | expected.keys())]
-    violations = [r for r in rows if r["expected"] is None or r["new"] != r["expected"]]
+             "expected": expected.get(k), "approved": k in expected}
+            for k in sorted(changes | expected.keys())]
+    violations = [r for r in rows if not r["approved"] or r["new"] != r["expected"]]
     return {"expected_changes": len(expected), "actual_changes": len(changes),
             "by_scope": dict(sorted(collections.Counter(scope(k[2]) for k in changes).items())),
             "by_coordinate": dict(sorted(collections.Counter(k[1] for k in changes).items())),
@@ -227,7 +274,30 @@ def self_test():
     assert not report["missing"] and not report["duplicates"]
     assert report["lock_mismatches"][0]["coordinate"] == "example:old:1"
     assert graph_report(before, "")["missing"]
-    print("C06-R7 policy, lock-seed and graph-report self-tests passed")
+    old_annotation = (a[0], "org.checkerframework:checker-qual", a[2])
+    new_annotation = (a[0], "org.jspecify:jspecify", a[2])
+    annotated = {**before, old_annotation: "3.43.0"}
+    test_rows = [
+        "\t".join((a[0], a[2], "remove", old_annotation[1], "3.43.0")),
+        "\t".join((a[0], a[2], "add", new_annotation[1], "1.0.1")),
+    ]
+    test_counts = {("remove", old_annotation[1], "3.43.0"): 1,
+                   ("add", new_annotation[1], "1.0.1"): 1}
+    approved = reconcile(annotated, targets(annotated), test_rows, test_counts)
+    changed = apply_changes(annotated, approved)
+    assert old_annotation not in changed and changed[new_annotation] == "1.0.1"
+    assert not compare(annotated, changed, approved)["violations"]
+    assert compare(annotated, {**changed, old_annotation: "3.43.0"}, approved)["violations"]
+    assert compare(annotated, {k: v for k, v in changed.items() if k != other}, approved)["violations"]
+    for bad_rows in (test_rows + test_rows[:1], test_rows[:1],
+                     [test_rows[0].replace("3.43.0", "3.12.0"), test_rows[1]]):
+        try:
+            reconcile(annotated, targets(annotated), bad_rows, test_counts)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid reconciliation accepted")
+    print("C06-R7 policy, lock-seed, graph-report and reconciliation self-tests passed")
 
 
 def main():
@@ -247,6 +317,7 @@ def main():
     if args.mode == "prepare":
         before = inventory(Path("."))
         expected = targets(before)
+        approved = approved_changes(before)
         if not REQUIRED.issubset({k[1] for k in expected}):
             raise SystemExit("Missing audited application dependency")
         (d / "baseline.json").write_text(json.dumps([[*k, v] for k, v in sorted(before.items())]))
@@ -273,7 +344,7 @@ def main():
                 raise SystemExit("Unexpected version catalog")
             s = s.replace(old, new)
         catalog.write_text(s)
-        print(f"Selected {len(expected)} configuration-level upgrades")
+        print(f"Selected {len(expected)} direct upgrades plus {len(approved) - len(expected)} reviewed transitive adjustments")
     elif args.mode == "report":
         if args.log is None:
             p.error("--log required for graph report")
@@ -285,11 +356,11 @@ def main():
             raise SystemExit("Strict graph qualification incomplete or failed")
     elif args.mode == "seed":
         before = {tuple(r[:3]): r[3] for r in json.loads((d / "baseline.json").read_text())}
-        seed_locks(Path("."), before, targets(before))
+        seed_locks(Path("."), before, approved_changes(before))
         print("Exact candidate lock seed validated; strict Gradle resolution still required")
     else:
         before = {tuple(r[:3]): r[3] for r in json.loads((d / "baseline.json").read_text())}
-        result = compare(before, inventory(Path(".")))
+        result = compare(before, inventory(Path(".")), approved_changes(before))
         (d / "comparison.json").write_text(json.dumps(result, indent=2))
         print(json.dumps({k: v for k, v in result.items() if k not in {"changes", "violations"}}, indent=2))
         print(f"Scope violations: {len(result['violations'])}")

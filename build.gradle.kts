@@ -26,6 +26,24 @@ buildscript {
 }
 
 allprojects {
+    // C06-R5: candidate alignment for UTP host tools only.
+    configurations.configureEach {
+        if (name in setOf("unified-test-platform-core",
+                "unified-test-platform-android-test-plugin-host-emulator-control")) {
+            resolutionStrategy.eachDependency {
+                if (requested.group == "io.netty" &&
+                    requested.name in setOf("netty-buffer", "netty-codec",
+                        "netty-codec-http", "netty-codec-http2", "netty-codec-socks",
+                        "netty-common", "netty-handler", "netty-handler-proxy",
+                        "netty-resolver", "netty-transport",
+                        "netty-transport-native-unix-common")) {
+                    useVersion("4.1.137.Final")
+                    because("C06-R5 UTP host-only security candidate")
+                }
+            }
+        }
+    }
+
     // C06-R3: align the vulnerable host/JVM-test BC family, not app classpaths.
     configurations.configureEach {
         val configName = name.lowercase(java.util.Locale.ROOT)

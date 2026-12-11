@@ -71,11 +71,15 @@ jobs:
             log="$d/resolve-$attempt.log"
             status=0
             python3 ci/application_dependency_candidate.py seed --evidence "$d"
-            ./gradlew resolveC06R7ApplicationLocks --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
+            ./gradlew resolveC06R7ApplicationLocks --continue --console=plain --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
+            report_status=0
+            python3 ci/application_dependency_candidate.py report --evidence "$d" --log "$log" || report_status=$?
+            cp "$d/graph-report.json" "$d/graph-report-$attempt.json"
+            if [ "$report_status" != 0 ] && [ "$status" = 0 ]; then status="$report_status"; fi
             if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
               break
             fi
-            if [ "$attempt" = 3 ] || ! grep -Eq 'HTTP Status: 429|status code 429' "$log"; then
+            if [ "$attempt" = 3 ] || ! grep -Eq 'HTTP Status: 429|status code 429' "$log" "$d/graph-report.json" || grep -q 'Dependency lock state out of date' "$d/graph-report.json"; then
               exit 1
             fi
             git restore -- ':(glob)**/gradle.lockfile'

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Generate a fail-closed C06-R7 upgrade policy from the audited lock baseline."""
 import argparse
+import base64
+import re
 import collections
 import json
 from pathlib import Path
@@ -57,18 +59,30 @@ RESOLVER = """    // Qualification only: validate the full seeded graph against 
     }
     tasks.register("resolveC06R7ApplicationLocks") {
         doLast {
+            var failures = 0
             c06R7Targets.keys.sorted().forEach { configName ->
-                val config = configurations.getByName(configName)
-                check(config.isCanBeResolved) { "Non-resolvable configuration: $configName" }
-                val unresolved = config.incoming.resolutionResult.allDependencies
-                    .filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
-                check(unresolved.isEmpty()) {
-                    "${project.path}:$configName\\n" + unresolved.joinToString("\\n") {
-                        generateSequence<Throwable>(it.failure) { cause -> cause.cause }
-                            .joinToString(" -> ") { cause -> cause.message ?: cause.javaClass.name }
+                try {
+                    val config = configurations.getByName(configName)
+                    check(config.isCanBeResolved) { "Non-resolvable configuration: $configName" }
+                    val unresolved = config.incoming.resolutionResult.allDependencies
+                        .filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
+                    check(unresolved.isEmpty()) {
+                        unresolved.joinToString("\\n") {
+                            generateSequence<Throwable>(it.failure) { cause -> cause.cause }
+                                .joinToString(" -> ") { cause -> cause.message ?: cause.javaClass.name }
+                        }
                     }
+                    println("C06_R7_GRAPH|PASS|$c06R7Module|$configName|")
+                } catch (failure: Exception) {
+                    failures++
+                    val message = generateSequence<Throwable>(failure) { it.cause }
+                        .joinToString("\\n") { it.message ?: it.javaClass.name }
+                    val encoded = java.util.Base64.getEncoder()
+                        .encodeToString(message.toByteArray(Charsets.UTF_8))
+                    println("C06_R7_GRAPH|FAIL|$c06R7Module|$configName|$encoded")
                 }
             }
+            check(failures == 0) { "${project.path}: $failures strict graph failures; inspect retained diagnostic report" }
         }
     }
 
@@ -134,6 +148,50 @@ def compare(before, after):
             "changes": rows, "violations": violations}
 
 
+def graph_report(before, log):
+    """Account for every targeted configuration, including missing or duplicate outcomes."""
+    expected = {(m, c) for m, _, c in targets(before)}
+    seen = {}
+    duplicates = []
+    malformed = []
+    for line in log.splitlines():
+        if not line.startswith("C06_R7_GRAPH|"):
+            continue
+        try:
+            _, status, module, config, encoded = line.split("|", 4)
+            key = (module, config)
+            if status not in {"PASS", "FAIL"}:
+                raise ValueError("Unknown outcome")
+            message = base64.b64decode(encoded, validate=True).decode("utf-8")
+            if (status == "PASS" and message) or (status == "FAIL" and not message):
+                raise ValueError("Invalid diagnostic payload")
+            if key in seen:
+                duplicates.append(key)
+            seen[key] = (status, message)
+        except (ValueError, UnicodeError) as exc:
+            malformed.append(str(exc))
+    failures = [{"lockfile": m, "configuration": c, "diagnostic": message}
+                for (m, c), (status, message) in sorted(seen.items()) if status == "FAIL"]
+    mismatches = collections.Counter()
+    for row in failures:
+        for kind, coordinate in set(re.findall(
+                r"(Did not resolve|Resolved) '([^']+)'", row["diagnostic"])):
+            mismatches[(kind, coordinate)] += 1
+    return {
+        "expected_configurations": len(expected),
+        "observed_configurations": len(seen),
+        "passed": sum(status == "PASS" for status, _ in seen.values()),
+        "failed": len(failures),
+        "missing": sorted(expected - seen.keys()),
+        "unexpected": sorted(seen.keys() - expected),
+        "duplicates": sorted(duplicates),
+        "malformed": malformed,
+        "lock_mismatches": [{"kind": k, "coordinate": c, "configurations": n}
+                            for (k, c), n in sorted(mismatches.items())],
+        "failures": failures,
+    }
+
+
 def self_test():
     a = ("app/gradle.lockfile", GUAVA, "releaseRuntimeClasspath")
     j = ("app/gradle.lockfile", GUAVA, "debugUnitTestRuntimeClasspath")
@@ -161,13 +219,22 @@ def self_test():
         assert inventory(root) == {**original, **expected}
         assert "33.7.2-android=debugCompileClasspath,debugRuntimeClasspath,releaseRuntimeClasspath" in lock.read_text()
         assert lock.read_text().endswith("empty=other\n")
-    print("C06-R7 policy and lock-seed self-tests passed")
+    failure = base64.b64encode(b"Did not resolve 'example:old:1'").decode()
+    report = graph_report(before,
+                          f"C06_R7_GRAPH|FAIL|{a[0]}|{a[2]}|{failure}\n"
+                          f"C06_R7_GRAPH|PASS|{j[0]}|{j[2]}|")
+    assert report["expected_configurations"] == 2 and report["failed"] == 1
+    assert not report["missing"] and not report["duplicates"]
+    assert report["lock_mismatches"][0]["coordinate"] == "example:old:1"
+    assert graph_report(before, "")["missing"]
+    print("C06-R7 policy, lock-seed and graph-report self-tests passed")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=["prepare", "seed", "verify", "self-test"])
+    p.add_argument("mode", choices=["prepare", "seed", "report", "verify", "self-test"])
     p.add_argument("--evidence", type=Path)
+    p.add_argument("--log", type=Path)
     args = p.parse_args()
     self_test()
     if args.mode == "self-test":
@@ -207,6 +274,15 @@ def main():
             s = s.replace(old, new)
         catalog.write_text(s)
         print(f"Selected {len(expected)} configuration-level upgrades")
+    elif args.mode == "report":
+        if args.log is None:
+            p.error("--log required for graph report")
+        before = {tuple(r[:3]): r[3] for r in json.loads((d / "baseline.json").read_text())}
+        result = graph_report(before, args.log.read_text())
+        (d / "graph-report.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps({k: v for k, v in result.items() if k != "failures"}, indent=2))
+        if any(result[k] for k in ("failed", "missing", "unexpected", "duplicates", "malformed")):
+            raise SystemExit("Strict graph qualification incomplete or failed")
     elif args.mode == "seed":
         before = {tuple(r[:3]): r[3] for r in json.loads((d / "baseline.json").read_text())}
         seed_locks(Path("."), before, targets(before))

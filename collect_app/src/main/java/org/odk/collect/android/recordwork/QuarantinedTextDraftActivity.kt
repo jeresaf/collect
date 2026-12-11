@@ -9,11 +9,11 @@ import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
-import android.widget.Spinner
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import org.odk.collect.android.R
@@ -178,7 +178,9 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
                     ProtectedMappingApprovalStore(
                         noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()
                     ).read(binding, authorized.plan)
-                } else null
+                } else {
+                    null
+                }
                 OpenResult(
                     binding, native.questions,
                     native.validateForPrivateSave(stored.answers), stored.hasSavedDraft,
@@ -204,8 +206,11 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
         formRows.removeAllViews()
         status.text = getString(
             R.string.private_text_editor_ready, result.binding.targetVersion,
-            if (result.previouslySaved) getString(R.string.private_text_editor_recovered)
-            else getString(R.string.private_text_editor_new)
+            if (result.previouslySaved) {
+                getString(R.string.private_text_editor_recovered)
+            } else {
+                getString(R.string.private_text_editor_new)
+            }
         )
         formRows.addView(TextView(this).apply {
             setText(R.string.private_text_editor_manual)
@@ -220,8 +225,11 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
                 PrivateScalarType.SELECT_ONE -> {
                     val choiceLabels = listOf(getString(R.string.private_choice_none)) +
                         field.choices.map { choice ->
-                            if (choice.label == choice.value) choice.value
-                            else choice.label + " (" + choice.value + ")"
+                            if (choice.label == choice.value) {
+                                choice.value
+                            } else {
+                                choice.label + " (" + choice.value + ")"
+                            }
                         }
                     val picker = Spinner(this).apply {
                         adapter = ArrayAdapter(
@@ -244,8 +252,11 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
                         .split(" ").filter(String::isNotEmpty).toSet()
                     val boxes = field.choices.map { choice ->
                         CheckBox(this).apply {
-                            text = if (choice.label == choice.value) choice.value
-                                else choice.label + " (" + choice.value + ")"
+                            text = if (choice.label == choice.value) {
+                                choice.value
+                            } else {
+                                choice.label + " (" + choice.value + ")"
+                            }
                             isChecked = choice.value in saved
                             contentDescription = field.path + ": " + choice.value
                             formRows.addView(this)
@@ -275,8 +286,11 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
                             PrivateScalarType.DECIMAL -> "Decimal (period)"
                             else -> ""
                         }
-                        val maximum = if (field.type == PrivateScalarType.TEXT)
-                            JavaRosaPrivateScalarSession.MAX_TEXT else 40
+                        val maximum = if (field.type == PrivateScalarType.TEXT) {
+                            JavaRosaPrivateScalarSession.MAX_TEXT
+                        } else {
+                            40
+                        }
                         filters = arrayOf(InputFilter.LengthFilter(maximum))
                         setText(result.answers[field.path].orEmpty())
                         setSingleLine(field.type != PrivateScalarType.TEXT)
@@ -349,8 +363,9 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
                 true
             }
             runOnUiThread {
-                if (request != generation || isFinishing || isDestroyed)
+                if (request != generation || isFinishing || isDestroyed) {
                     return@runOnUiThread
+                }
                 progress.visibility = View.GONE
                 result.onSuccess { open() }.onFailure { error ->
                     // Clear potentially sensitive on-screen answers whenever
@@ -418,15 +433,19 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
     private fun reviewConflict() {
         if (recoveryButton.visibility != View.VISIBLE || !activeProjectMatches() ||
             !runCatching { vault().read(projectId, workId, actorHash()) != null }
-                .getOrDefault(false)) return reject()
-        startActivity(QuarantinedConflictReviewActivity.intentFor(
-            this, projectId, workId))
+                .getOrDefault(false)) {
+            return reject()
+        }
+        startActivity(QuarantinedConflictReviewActivity.intentFor(this, projectId, workId))
     }
 
     private fun reject(error: Throwable? = null) {
         val outcome = error?.let { ProtectedWorkRecovery.forFailure(it) }
-        recoveryButton.visibility = if (outcome?.mayManuallyReviewServerRecords == true)
-            View.VISIBLE else View.GONE
+        recoveryButton.visibility = if (outcome?.mayManuallyReviewServerRecords == true) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         recoveryButton.isEnabled = outcome?.mayManuallyReviewServerRecords == true
         activeBinding = null
         formPaths = emptyList()
@@ -437,8 +456,11 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
         formRows.removeAllViews()
         inputs.clear()
         progress.visibility = View.GONE
-        if (error == null) status.setText(R.string.private_text_editor_denied)
-        else status.text = ProtectedWorkRecovery.forFailure(error).message
+        if (error == null) {
+            status.setText(R.string.private_text_editor_denied)
+        } else {
+            status.text = ProtectedWorkRecovery.forFailure(error).message
+        }
     }
 
     override fun onStop() {
@@ -456,7 +478,9 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
         // encrypted drafts are reopened only after that check succeeds.
         if (isUuid(workId) && projectId.isNotBlank() && activeProjectMatches()) {
             open()
-        } else reject()
+        } else {
+            reject()
+        }
     }
 
     override fun onDestroy() {

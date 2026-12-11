@@ -95,8 +95,11 @@ class QuarantinedRepeatAnswerStore(
             val validated = session.validate(inventory, all)
             val stored = all.containsKey(rowId)
             ProtectedRepeatAnswerDraft(
-                row.rowId, if (stored) requireNotNull(validated[rowId])
-                else emptyMap(), hasSavedAnswers = stored
+                row.rowId, if (stored) {
+                    requireNotNull(validated[rowId])
+                } else {
+                    emptyMap()
+                }, hasSavedAnswers = stored
             )
         }
 
@@ -240,7 +243,7 @@ class QuarantinedRepeatAnswerStore(
             !java.nio.file.Files.isSymbolicLink(dir.toPath()) &&
             dir.canonicalFile.parentFile?.name == binding.projectId &&
             dir.canonicalFile.parentFile?.parentFile?.name ==
-                QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
+            QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
             "Private repeat answer path escaped the bound work directory"
         }
         val file = File(dir, "repeat-answer-" + row.rowId + ".aesgcm")

@@ -1,5 +1,6 @@
 package org.odk.collect.android.recordwork
 
+import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -21,7 +22,6 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
-import android.util.Base64
 
 /**
  * U06-T04C-03A: a real Android-emulator HTTPS multipart upload of a synthetic
@@ -127,8 +127,8 @@ class ConnectedFollowUpSubmissionTest {
         val boundary = "u06multipart" + UUID.randomUUID().toString().replace("-", "")
         val head = (
             "--$boundary\r\n" +
-            "Content-Disposition: form-data; name=\"xml_submission_file\"; filename=\"followup.xml\"\r\n" +
-            "Content-Type: text/xml\r\n\r\n"
+                "Content-Disposition: form-data; name=\"xml_submission_file\"; filename=\"followup.xml\"\r\n" +
+                "Content-Type: text/xml\r\n\r\n"
         ).toByteArray(Charsets.UTF_8)
         val end = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
         val payload = xml.toByteArray(Charsets.UTF_8)
@@ -141,8 +141,8 @@ class ConnectedFollowUpSubmissionTest {
         )
         val attachmentHeader = (
             "\r\n--$boundary\r\n" +
-            "Content-Disposition: form-data; name=\"photo\"; filename=\"u06-followup-photo.jpg\"\r\n" +
-            "Content-Type: image/jpeg\r\n\r\n"
+                "Content-Disposition: form-data; name=\"photo\"; filename=\"u06-followup-photo.jpg\"\r\n" +
+                "Content-Type: image/jpeg\r\n\r\n"
         ).toByteArray(Charsets.UTF_8)
         val connection = URL("$base/submission").openConnection() as HttpsURLConnection
         connection.sslSocketFactory = ssl.socketFactory

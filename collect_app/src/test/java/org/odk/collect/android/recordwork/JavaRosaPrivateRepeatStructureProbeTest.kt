@@ -54,7 +54,7 @@ class JavaRosaPrivateRepeatStructureProbeTest {
             $extraControl
           </h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
 
     private fun probe(
         targetXml: String = form(),
@@ -116,8 +116,7 @@ class JavaRosaPrivateRepeatStructureProbeTest {
               <input ref="/data/other/name"><label>Hidden</label></input>
             </repeat>
         """.trimIndent())) }
-        reject { probe(targetXml = form(
-            repeatControl = """
+        reject { probe(targetXml = form(repeatControl = """
                 <repeat nodeset="/data/members">
                   <repeat nodeset="/data/members/children">
                     <input ref="/data/members/children/name">
@@ -125,7 +124,7 @@ class JavaRosaPrivateRepeatStructureProbeTest {
                     </input>
                   </repeat>
                 </repeat>
-            """.trimIndent())) }
+        """.trimIndent())) }
         reject { probe(targetXml = form(extraControl = """
             <upload ref="/data/image" mediatype="image/*">
               <label>Old attachment</label>

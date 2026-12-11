@@ -60,7 +60,7 @@ class JavaRosaPrivateStaticChoiceSessionTest {
               $extra
             </h:body>
           </h:html>
-        """.trimIndent()
+            """.trimIndent()
     }
 
     private fun session(

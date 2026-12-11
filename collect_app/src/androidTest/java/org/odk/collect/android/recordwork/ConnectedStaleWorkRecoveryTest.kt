@@ -94,8 +94,7 @@ class ConnectedStaleWorkRecoveryTest {
             assertTrue(originalBytes.contentEquals(file.readBytes()))
             assertTrue(answer.contentEquals(cipher.open(file.readBytes(), aad)))
             var denied = false
-            try { cipher.open(file.readBytes(), wrongActor) }
-            catch (_: Exception) { denied = true }
+            try { cipher.open(file.readBytes(), wrongActor) } catch (_: Exception) { denied = true }
             assertTrue("Wrong actor must not decrypt", denied)
         } finally {
             directory.deleteRecursively()

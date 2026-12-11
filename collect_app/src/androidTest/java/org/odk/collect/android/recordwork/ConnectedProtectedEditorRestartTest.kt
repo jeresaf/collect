@@ -20,7 +20,7 @@ import org.odk.collect.android.R
 import org.odk.collect.android.injection.DaggerUtils
 import org.odk.collect.settings.keys.ProjectKeys
 import java.io.File
- import java.security.MessageDigest
+import java.security.MessageDigest
 import java.util.Properties
 
 /**
@@ -89,8 +89,7 @@ class ConnectedProtectedEditorRestartTest {
         phase("PERSISTED_PROJECT")
         val component = DaggerUtils.getComponent(context)
         val settings = component.settingsProvider()
-        assertEquals(project, settings.getMetaSettings().getString(
-            org.odk.collect.settings.keys.MetaKeys.CURRENT_PROJECT_ID))
+        assertEquals(project, settings.getMetaSettings().getString(org.odk.collect.settings.keys.MetaKeys.CURRENT_PROJECT_ID))
         assertEquals(project, component.projectsRepository().get(project)?.uuid)
         phase("PROJECT_RESTORE")
         ActivityScenario.launch(
@@ -134,12 +133,10 @@ class ConnectedProtectedEditorRestartTest {
         val client = RecordWorkReadOnlyClient(settings)
         val pending = client.load(project).pendingWork
         assertTrue(pending.any { it.id == work })
-        assertEquals(required("pendingDigest"), QuarantinedWorkDraftVault.sha256(
-            pending.map { it.id }.sorted().joinToString("\n")))
+        assertEquals(required("pendingDigest"), QuarantinedWorkDraftVault.sha256(pending.map { it.id }.sorted().joinToString("\n")))
         val authorized = RecordWorkPreparationClient(settings)
             .authorizePrivateTextForm(project, binding)
-        val session = JavaRosaPrivateRepeatAnswerSession(
-            context.cacheDir, binding, authorized.plan, authorized.targetXFormXml)
+        val session = JavaRosaPrivateRepeatAnswerSession(context.cacheDir, binding, authorized.plan, authorized.targetXFormXml)
         val group = session.schema.groups.single()
         val path = group.imagePaths.single()
         val answerPath = group.fields.single().path
@@ -155,15 +152,13 @@ class ConnectedProtectedEditorRestartTest {
         assertTrue(runCatching { images.receipt(binding, session, archived, path) }.isFailure)
         assertFalse(answers.read(binding, session, blank).hasSavedAnswers)
         assertNull(images.receipt(binding, session, blank, path))
-        val recovered = ProtectedNativeRepeatImageProbe(
-            context.cacheDir, context.noBackupFilesDir, settings).inspectCombined(project, binding)
+        val recovered = ProtectedNativeRepeatImageProbe(context.cacheDir, context.noBackupFilesDir, settings).inspectCombined(project, binding)
         assertEquals(mapOf((survivor to path) to 0), recovered.imageOrdinals)
         assertEquals(mapOf(survivor to mapOf(answerPath to required("answerDigest"))),
             recovered.savedRowAnswerDigests)
         val recoveredAnswer = answers.read(binding, session, survivor)
         assertTrue(recoveredAnswer.hasSavedAnswers)
-        assertEquals(required("answerDigest"), QuarantinedWorkDraftVault.sha256(
-            requireNotNull(recoveredAnswer.values[answerPath])))
+        assertEquals(required("answerDigest"), QuarantinedWorkDraftVault.sha256(requireNotNull(recoveredAnswer.values[answerPath])))
         assertEquals(true, images.withVerifiedImage(binding, session, survivor, path) { receipt, bytes ->
             receipt.sha256 == required("imageDigest") && digest(bytes) == required("imageDigest")
         })
@@ -199,8 +194,7 @@ class ConnectedProtectedEditorRestartTest {
         val work = requireNotNull(evidence.getProperty("work"))
         val component = DaggerUtils.getComponent(context)
         val settings = component.settingsProvider()
-        assertEquals(project, settings.getMetaSettings().getString(
-            org.odk.collect.settings.keys.MetaKeys.CURRENT_PROJECT_ID))
+        assertEquals(project, settings.getMetaSettings().getString(org.odk.collect.settings.keys.MetaKeys.CURRENT_PROJECT_ID))
         assertEquals(project, component.projectsRepository().get(project)?.uuid)
         ActivityScenario.launch(
             org.odk.collect.android.mainmenu.MainMenuActivity::class.java
@@ -210,10 +204,9 @@ class ConnectedProtectedEditorRestartTest {
             }
         }
         val values = settings.getUnprotectedSettings(project)
-        val scope = QuarantinedWorkDraftVault.sha256(
-            project + "\n" + RecordWorkApiPaths.fromProjectUrl(
-                values.getString(ProjectKeys.KEY_SERVER_URL).orEmpty()
-            ).records() + "\n" + values.getString(ProjectKeys.KEY_USERNAME).orEmpty())
+        val scope = QuarantinedWorkDraftVault.sha256(project + "\n" + RecordWorkApiPaths.fromProjectUrl(
+            values.getString(ProjectKeys.KEY_SERVER_URL).orEmpty()
+        ).records() + "\n" + values.getString(ProjectKeys.KEY_USERNAME).orEmpty())
         val binding = requireNotNull(QuarantinedWorkDraftVault(context.noBackupFilesDir)
             .read(project, work, scope))
         assertEquals(evidence.getProperty("reserved"), binding.reservedInstanceId)
@@ -313,8 +306,7 @@ class ConnectedProtectedEditorRestartTest {
         assertFalse(b.canOpenEditor || b.canFinalize || b.canUpload)
         val pending = RecordWorkReadOnlyClient(state.settings).load(b.projectId).pendingWork
         assertTrue(pending.any { it.id == b.workId })
-        assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(
-            pending.map { it.id }.sorted().joinToString("\n")))
+        assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(pending.map { it.id }.sorted().joinToString("\n")))
         // Preserve a digest-only oracle for the next real UI phase.
         state.evidence.setProperty("generation", retry.generation)
         state.evidence.setProperty("oldAnswerDigest", state.required("newAnswerDigest"))
@@ -384,7 +376,9 @@ class ConnectedProtectedEditorRestartTest {
                 val save = views.filterIsInstance<Button>().singleOrNull {
                     it.text.toString() == activity.getString(R.string.private_repeat_answer_save) && it.isEnabled
                 }
-                if (save == null) false else {
+                if (save == null) {
+                    false
+                } else {
                     val input = views.filterIsInstance<EditText>().single()
                     assertTrue(input.text.isEmpty())
                     input.setText(answer)
@@ -420,7 +414,9 @@ class ConnectedProtectedEditorRestartTest {
                 val publish = views.filterIsInstance<Button>().singleOrNull {
                     it.text.toString() == activity.getString(R.string.private_combined_publish) && it.isEnabled
                 }
-                if (publish == null) false else {
+                if (publish == null) {
+                    false
+                } else {
                     views.filterIsInstance<EditText>().single().setText(workingText)
                     publish.performClick()
                 }
@@ -439,8 +435,7 @@ class ConnectedProtectedEditorRestartTest {
             }
             assertEquals(previous, normal.reopen(b.projectId, b))
             clickButton(editor, R.string.private_combined_publish)
-            androidx.test.espresso.Espresso.onView(
-                androidx.test.espresso.matcher.ViewMatchers.withId(android.R.id.button1))
+            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(android.R.id.button1))
                 .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
                 .perform(androidx.test.espresso.action.ViewActions.click())
             awaitUi(editor) { activity, views ->
@@ -492,12 +487,13 @@ class ConnectedProtectedEditorRestartTest {
         ).use { editor ->
             awaitUi(editor) { activity, views ->
                 val input = views.filterIsInstance<EditText>().singleOrNull()
-                if (input == null) false else {
+                if (input == null) {
+                    false
+                } else {
                     assertEquals(state.required("newAnswerDigest"),
                         QuarantinedWorkDraftVault.sha256(input.text.toString()))
                     assertTrue(views.filterIsInstance<TextView>().any {
-                        it.text.toString() == activity.getString(
-                            R.string.private_combined_checkpoint, state.required("generation"))
+                        it.text.toString() == activity.getString(R.string.private_combined_checkpoint, state.required("generation"))
                     })
                     assertTrue(views.filterIsInstance<TextView>().any {
                         it.text.toString() == activity.getString(R.string.private_combined_rows, 2)
@@ -512,7 +508,9 @@ class ConnectedProtectedEditorRestartTest {
         ).use { editor ->
             awaitUi(editor) { _, views ->
                 val input = views.filterIsInstance<EditText>().singleOrNull()
-                if (input == null) false else {
+                if (input == null) {
+                    false
+                } else {
                     assertEquals(state.required("addedDigest"),
                         QuarantinedWorkDraftVault.sha256(input.text.toString()))
                     true
@@ -523,8 +521,7 @@ class ConnectedProtectedEditorRestartTest {
         assertEquals(state.required("pointerDigest"), digest(pointer.readBytes()))
         val pending = RecordWorkReadOnlyClient(state.settings).load(b.projectId).pendingWork
         assertTrue(pending.any { it.id == b.workId })
-        assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(
-            pending.map { it.id }.sorted().joinToString("\n")))
+        assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(pending.map { it.id }.sorted().joinToString("\n")))
         // Keep the same persisted work for the competing-writer gate.
     }
 
@@ -550,8 +547,7 @@ class ConnectedProtectedEditorRestartTest {
         val oldDirs = state.area.listFiles().orEmpty().filter { it.isDirectory }.map { it.name }.toSet()
         assertTrue(candidates().isEmpty())
         val approved = RecordWorkPreparationClient(state.settings).authorizePrivateTextForm(b.projectId, b)
-        val session = JavaRosaPrivateRepeatAnswerSession(
-            state.context.cacheDir, b, approved.plan, approved.targetXFormXml, true)
+        val session = JavaRosaPrivateRepeatAnswerSession(state.context.cacheDir, b, approved.plan, approved.targetXFormXml, true)
         val path = session.schema.directTextPaths.single()
         val directStore = EncryptedPrivateTextDraftStore(root, AndroidKeyStorePrivateDraftCipher())
         val baseValues = directStore.read(b, session.schema.directTextPaths).answers
@@ -625,8 +621,7 @@ class ConnectedProtectedEditorRestartTest {
             assertFalse(b.canOpenEditor || b.canFinalize || b.canUpload)
             val pending = RecordWorkReadOnlyClient(state.settings).load(b.projectId).pendingWork
             assertTrue(pending.any { it.id == b.workId })
-            assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(
-                pending.map { it.id }.sorted().joinToString("\n")))
+            assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(pending.map { it.id }.sorted().joinToString("\n")))
             state.evidence.setProperty("generation", winner.generation)
             java.io.FileOutputStream(state.marker).use {
                 state.evidence.store(it, "Synthetic finalization eligibility input")
@@ -733,8 +728,7 @@ class ConnectedProtectedEditorRestartTest {
             assertEquals(b, QuarantinedWorkDraftVault(root).read(b.projectId, b.workId, b.actorContextSha256))
             val pending = RecordWorkReadOnlyClient(state.settings).load(b.projectId).pendingWork
             assertTrue(pending.any { it.id == b.workId })
-            assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(
-                pending.map { it.id }.sorted().joinToString("\n")))
+            assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(pending.map { it.id }.sorted().joinToString("\n")))
             // Native serialization must deny stale generation and return only
             // deterministic digest evidence for the complete current generation.
             assertTrue(runCatching {
@@ -796,8 +790,7 @@ class ConnectedProtectedEditorRestartTest {
                     builder.add(slot, "image/png", media[0].size, digest(media[0]), media[0])
                 }.isFailure)
                 assertTrue(runCatching {
-                    builder.finish(syntheticEvidence.copy(mediaReferenceDigests = mapOf(
-                        slot to QuarantinedWorkDraftVault.sha256("wrong.png"))), syntheticXml)
+                    builder.finish(syntheticEvidence.copy(mediaReferenceDigests = mapOf(slot to QuarantinedWorkDraftVault.sha256("wrong.png"))), syntheticXml)
                 }.isFailure)
                 assertTrue(runCatching {
                     builder.finish(syntheticEvidence.copy(mediaReferenceDigests = emptyMap()), syntheticXml)
@@ -913,8 +906,7 @@ class ConnectedProtectedEditorRestartTest {
         assertEquals(b, QuarantinedWorkDraftVault(root).read(b.projectId, b.workId, b.actorContextSha256))
         val pending = RecordWorkReadOnlyClient(state.settings).load(b.projectId).pendingWork
         assertTrue(pending.any { it.id == b.workId })
-        assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(
-            pending.map { it.id }.sorted().joinToString("\n")))
+        assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(pending.map { it.id }.sorted().joinToString("\n")))
         // Retain digest-only state for the graphical finalization gate.
     }
 
@@ -931,8 +923,7 @@ class ConnectedProtectedEditorRestartTest {
         fun textVisible(activity: android.app.Activity, views: List<View>, label: Int) =
             views.filterIsInstance<TextView>().any { it.text.toString() == activity.getString(label) }
         fun dialog(id: Int) {
-            androidx.test.espresso.Espresso.onView(
-                androidx.test.espresso.matcher.ViewMatchers.withId(id))
+            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(id))
                 .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
                 .perform(androidx.test.espresso.action.ViewActions.click())
         }
@@ -941,8 +932,9 @@ class ConnectedProtectedEditorRestartTest {
             QuarantinedCombinedDraftActivity.intentFor(state.context, b.projectId, b.workId)
         ).use { editor ->
             awaitUi(editor) { activity, views ->
-                if (!textVisible(activity, views, R.string.private_finalization_complete)) false
-                else {
+                if (!textVisible(activity, views, R.string.private_finalization_complete)) {
+                    false
+                } else {
                     assertFalse(views.filterIsInstance<Button>().single {
                         it.text.toString() == activity.getString(R.string.private_finalization_action)
                     }.isEnabled)
@@ -952,8 +944,9 @@ class ConnectedProtectedEditorRestartTest {
             }
             clickButton(editor, R.string.private_combined_save_text)
             awaitUi(editor) { activity, views ->
-                if (!textVisible(activity, views, R.string.private_finalization_dirty)) false
-                else {
+                if (!textVisible(activity, views, R.string.private_finalization_dirty)) {
+                    false
+                } else {
                     assertFalse(views.filterIsInstance<Button>().single {
                         it.text.toString() == activity.getString(R.string.private_finalization_action)
                     }.isEnabled)
@@ -1051,8 +1044,7 @@ class ConnectedProtectedEditorRestartTest {
         assertFalse(saved.canUpload || b.canFinalize || b.canUpload)
         val pending = RecordWorkReadOnlyClient(state.settings).load(b.projectId).pendingWork
         assertTrue(pending.any { it.id == b.workId })
-        assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(
-            pending.map { it.id }.sorted().joinToString("\n")))
+        assertEquals(state.required("pendingDigest"), QuarantinedWorkDraftVault.sha256(pending.map { it.id }.sorted().joinToString("\n")))
     }
 
     @Test
@@ -1168,8 +1160,8 @@ class ConnectedProtectedEditorRestartTest {
     }
 
     private class CapturedHttps(url: java.net.URL, private val code: Int,
-                                private val receipt: ByteArray,
-                                private val mime: String = "text/xml; charset=UTF-8") : javax.net.ssl.HttpsURLConnection(url) {
+        private val receipt: ByteArray,
+        private val mime: String = "text/xml; charset=UTF-8") : javax.net.ssl.HttpsURLConnection(url) {
         val body = java.io.ByteArrayOutputStream()
         val headers = linkedMapOf<String, String>()
         var length = -1L
@@ -1210,8 +1202,7 @@ class ConnectedProtectedEditorRestartTest {
         // The exact published subtree is still required, including no links.
         val canonicalArea = state.area.canonicalFile
         assertEquals(canonicalArea, ProtectedMultipartSubmission.submissionAttemptArea(root, b))
-        assertEquals(canonicalArea, ProtectedMultipartSubmission.submissionAttemptArea(
-            File(root, "."), b))
+        assertEquals(canonicalArea, ProtectedMultipartSubmission.submissionAttemptArea(File(root, "."), b))
         val hostile = File(root, "u06-attempt-path-negative-" + java.util.UUID.randomUUID())
         try {
             assertTrue(hostile.mkdir())
@@ -1292,8 +1283,7 @@ class ConnectedProtectedEditorRestartTest {
             val config = state.settings.getUnprotectedSettings(b.projectId)
             val credentials = config.getString(ProjectKeys.KEY_USERNAME).orEmpty() + ":" +
                 config.getString(ProjectKeys.KEY_PASSWORD).orEmpty()
-            assertTrue(conn.headers["Authorization"] == "Basic " + android.util.Base64.encodeToString(
-                credentials.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP))
+            assertTrue(conn.headers["Authorization"] == "Basic " + android.util.Base64.encodeToString(credentials.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP))
             val body = conn.body.toByteArray()
             assertEquals(body.size.toLong(), conn.length)
             phase("MULTIPART")
@@ -1423,6 +1413,7 @@ class ConnectedProtectedEditorRestartTest {
         // credentials and the disposable debug-only CA, not a test POST stub.
         phase("POST")
         val sender = ProtectedMultipartSubmission(state.context.cacheDir, root, state.settings)
+
         // Exercise the actual protected UI and production sender. A partial
         // attempt must show a read-only unconfirmed state before the real POST.
         fun visible(activity: android.app.Activity, views: List<View>, label: Int) =
@@ -1435,8 +1426,7 @@ class ConnectedProtectedEditorRestartTest {
             assertTrue(buttons.any { it.text.toString() == activity.getString(R.string.private_submission_refresh) })
         }
         fun dialog(id: Int) {
-            androidx.test.espresso.Espresso.onView(
-                androidx.test.espresso.matcher.ViewMatchers.withId(id))
+            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(id))
                 .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
                 .perform(androidx.test.espresso.action.ViewActions.click())
         }
@@ -1493,8 +1483,10 @@ class ConnectedProtectedEditorRestartTest {
                 QuarantinedCombinedDraftActivity.intentFor(state.context, b.projectId, b.workId)
             ).use { editor ->
                 awaitUi(editor) { activity, views ->
-                    if (!visible(activity, views, R.string.private_submission_unconfirmed)) false
-                    else { assertReadOnly(activity, views); true }
+                    if (!visible(activity, views, R.string.private_submission_unconfirmed)) {
+                        false
+                    } else {
+                        assertReadOnly(activity, views); true }
                 }
             }
             assertEquals(0L, latch.length())
@@ -1594,8 +1586,9 @@ class ConnectedProtectedEditorRestartTest {
             QuarantinedCombinedDraftActivity.intentFor(state.context, b.projectId, b.workId)
         ).use { editor ->
             awaitUi(editor) { activity, views ->
-                if (!visible(activity, views, R.string.private_finalization_complete)) false
-                else {
+                if (!visible(activity, views, R.string.private_finalization_complete)) {
+                    false
+                } else {
                     val field = views.filterIsInstance<EditText>().single()
                     val originalText = field.text.toString()
                     field.setText("Synthetic unsaved submission edit")
@@ -1616,8 +1609,10 @@ class ConnectedProtectedEditorRestartTest {
             clickButton(editor, R.string.private_submission_action)
             dialog(android.R.id.button1)
             awaitUi(editor) { activity, views ->
-                if (!visible(activity, views, R.string.private_submission_complete)) false
-                else { assertReadOnly(activity, views); true }
+                if (!visible(activity, views, R.string.private_submission_complete)) {
+                    false
+                } else {
+                    assertReadOnly(activity, views); true }
             }
         }
         val receipt = ProtectedSubmissionReceiptStore(root, state.settings).reopen(b.projectId, b)
@@ -1800,8 +1795,11 @@ class ConnectedProtectedEditorRestartTest {
             recovered = true
         } finally {
             // Retain the newly recovered receipt for the real force-stop gate.
-            if (recovered) assertTrue(heldReceipt.delete())
-            else if (!receiptPath.exists()) assertTrue(heldReceipt.renameTo(receiptPath))
+            if (recovered) {
+                assertTrue(heldReceipt.delete())
+            } else if (!receiptPath.exists()) {
+                assertTrue(heldReceipt.renameTo(receiptPath))
+            }
         }
         phase("REPLAY")
         assertTrue(runCatching { sender.send(b.projectId, b, generation, sha) }.isFailure)
@@ -1926,8 +1924,7 @@ class ConnectedProtectedEditorRestartTest {
                 JavaRosaStagingProbe(prior.context.cacheDir).inspect(plan, xml, historical)
             },
             transferProbe = { plan, review, xml, hash, instance, historical, targetXml ->
-                ReviewedScalarTransferProbe(prior.context.cacheDir).validate(
-                    plan, review, xml, hash, instance, historical, targetXml)
+                ReviewedScalarTransferProbe(prior.context.cacheDir).validate(plan, review, xml, hash, instance, historical, targetXml)
             })
         val work = client.create(project, NewRecordWork(source.submissionId, target,
             RecordWorkType.AMENDMENT, "u08-connected-amendment-" + java.util.UUID.randomUUID()))
@@ -2054,7 +2051,7 @@ class ConnectedProtectedEditorRestartTest {
         assertFalse(File(state.area, "protected-bound-receipt.aesgcm").exists())
         state.evidence.setProperty("boundPid", android.os.Process.myPid().toString())
         for (name in listOf("protected-attempt-request.aesgcm", "protected-attempt-server.aesgcm",
-                "finalized-" + attempt.generation + ".aesgcm", "current.aesgcm")) {
+            "finalized-" + attempt.generation + ".aesgcm", "current.aesgcm")) {
             state.evidence.setProperty("bound:" + name, digest(File(state.area, name).readBytes()))
         }
         state.evidence.setProperty("boundAttempt", attempt.attemptId)
@@ -2066,8 +2063,7 @@ class ConnectedProtectedEditorRestartTest {
     }
 
     private fun boundDialog(id: Int) {
-        androidx.test.espresso.Espresso.onView(
-            androidx.test.espresso.matcher.ViewMatchers.withId(id))
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(id))
             .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
             .perform(androidx.test.espresso.action.ViewActions.click())
     }
@@ -2196,7 +2192,7 @@ class ConnectedProtectedEditorRestartTest {
 
     private fun assertBoundFilesUnchanged(state: PublicationContext) {
         for (name in listOf("protected-attempt-request.aesgcm", "protected-attempt-server.aesgcm",
-                "finalized-" + state.required("generation") + ".aesgcm", "current.aesgcm")) {
+            "finalized-" + state.required("generation") + ".aesgcm", "current.aesgcm")) {
             assertEquals(state.required("bound:" + name), digest(File(state.area, name).readBytes()))
         }
     }
@@ -2599,8 +2595,7 @@ class ConnectedProtectedEditorRestartTest {
         }
         val missing = File(state.area, ".ci-receipt-held")
         assertTrue(file.renameTo(missing))
-        try { assertTrue(runCatching { store.reopen(b.projectId, b) }.isFailure) }
-        finally { assertTrue(missing.renameTo(file)) }
+        try { assertTrue(runCatching { store.reopen(b.projectId, b) }.isFailure) } finally { assertTrue(missing.renameTo(file)) }
         assertEquals(r, store.reopen(b.projectId, b))
         // Actual graphical reopening after the process boundary, no edit UI.
         ActivityScenario.launch<QuarantinedCombinedDraftActivity>(
@@ -2665,8 +2660,7 @@ class ConnectedProtectedEditorRestartTest {
         // and project record. Never write settings or recreate the project.
         phase("PERSISTED_PROJECT")
         assertTrue("Original project selection must be persisted",
-            settings.getMetaSettings().getString(
-                org.odk.collect.settings.keys.MetaKeys.CURRENT_PROJECT_ID) == project)
+            settings.getMetaSettings().getString(org.odk.collect.settings.keys.MetaKeys.CURRENT_PROJECT_ID) == project)
         assertTrue("Original project record must be persisted",
             component.projectsRepository().get(project)?.uuid == project)
 
@@ -2754,7 +2748,9 @@ class ConnectedProtectedEditorRestartTest {
     private fun descendants(view: View): List<View> =
         listOf(view) + if (view is ViewGroup) {
             (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) }
-        } else emptyList()
+        } else {
+            emptyList()
+        }
 
     private fun digest(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)

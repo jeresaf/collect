@@ -6,15 +6,15 @@ import org.javarosa.core.model.FormIndex
 import org.javarosa.core.model.GroupDef
 import org.javarosa.core.model.IFormElement
 import org.javarosa.core.model.QuestionDef
-import org.javarosa.core.model.data.StringData
 import org.javarosa.core.model.data.IntegerData
-import org.odk.collect.android.javarosawrapper.FailedValidationResult
+import org.javarosa.core.model.data.StringData
 import org.javarosa.core.model.instance.InstanceInitializationFactory
 import org.javarosa.core.model.instance.TreeReference
 import org.javarosa.form.api.FormEntryController
 import org.javarosa.form.api.FormEntryModel
 import org.odk.collect.android.formentry.FormDefCache
 import org.odk.collect.android.formentry.FormEntryUseCases
+import org.odk.collect.android.javarosawrapper.FailedValidationResult
 import org.odk.collect.android.javarosawrapper.JavaRosaFormController
 import org.odk.collect.settings.SettingsProvider
 import java.io.File
@@ -353,8 +353,9 @@ internal class ProtectedNativeControllerProbe(
                 fun nextQuestion(): String? {
                     for (attempt in 1..100) {
                         val event = controller.stepToNextEvent(true)
-                        if (event == FormEntryController.EVENT_QUESTION)
+                        if (event == FormEntryController.EVENT_QUESTION) {
                             return absolutePath(controller.getFormIndex().reference)
+                        }
                         if (event == FormEntryController.EVENT_END_OF_FORM) return null
                     }
                     throw IllegalArgumentException("Native conditional navigation exceeded bound")

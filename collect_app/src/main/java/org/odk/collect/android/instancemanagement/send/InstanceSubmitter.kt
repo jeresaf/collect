@@ -1,8 +1,8 @@
 package org.odk.collect.android.instancemanagement.send
 
 import org.odk.collect.android.instancemanagement.InstanceDeleter
-import org.odk.collect.android.recordwork.QuarantinedUploadBoundary
 import org.odk.collect.android.projects.ProjectDependencyModule
+import org.odk.collect.android.recordwork.QuarantinedUploadBoundary
 import org.odk.collect.android.utilities.InstanceAutoDeleteChecker
 import org.odk.collect.forms.FormsRepository
 import org.odk.collect.forms.instances.Instance

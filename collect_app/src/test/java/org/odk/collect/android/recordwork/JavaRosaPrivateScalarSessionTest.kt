@@ -62,7 +62,7 @@ class JavaRosaPrivateScalarSessionTest {
             $extra
           </h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
 
     private fun session(
         targetXml: String = form("2", "int"),

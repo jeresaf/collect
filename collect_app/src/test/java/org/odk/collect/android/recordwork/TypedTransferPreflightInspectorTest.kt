@@ -101,12 +101,9 @@ class TypedTransferPreflightInspectorTest {
         val c = context()
         store().save(c.binding, c.plan, c.findings,
             mapOf(path to TypedReviewDecision.REQUEST_SEPARATE_RULE_REVIEW))
-        rejects { inspector().inspect(
-            c.binding.copy(actorContextSha256 = "b".repeat(64)), c.plan, c.findings) }
-        rejects { inspector().inspect(
-            c.binding.copy(sourceXmlSha256 = "f".repeat(64)), c.plan, c.findings) }
-        rejects { inspector().inspect(c.binding, c.plan.copy(
-            targetXFormSha256 = "f".repeat(64)), c.findings) }
+        rejects { inspector().inspect(c.binding.copy(actorContextSha256 = "b".repeat(64)), c.plan, c.findings) }
+        rejects { inspector().inspect(c.binding.copy(sourceXmlSha256 = "f".repeat(64)), c.plan, c.findings) }
+        rejects { inspector().inspect(c.binding, c.plan.copy(targetXFormSha256 = "f".repeat(64)), c.findings) }
     }
 
     @Test fun changedTypeCannotBeReinterpretedAfterReview() {

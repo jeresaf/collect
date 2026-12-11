@@ -96,8 +96,11 @@ internal object ProtectedNativeXmlVerifier {
         require(parser.eventType == XmlPullParser.END_TAG && parser.name == root &&
             meta && index == rows.size && seen == direct.keys)
         require(nextTag() == XmlPullParser.END_DOCUMENT)
-        val pattern = if (useAttachmentNames) Regex("protected-[0-9a-f]{64}\\.(jpg|png|webp)")
-            else Regex("protected-[0-9a-f]{64}")
+        val pattern = if (useAttachmentNames) {
+            Regex("protected-[0-9a-f]{64}\\.(jpg|png|webp)")
+        } else {
+            Regex("protected-[0-9a-f]{64}")
+        }
         require(references.values.toSet().size == references.size &&
             references.values.all { it.matches(pattern) })
         return ProtectedNativeXmlEvidence(QuarantinedPrivateImageStore.digest(bytes), bytes.size,

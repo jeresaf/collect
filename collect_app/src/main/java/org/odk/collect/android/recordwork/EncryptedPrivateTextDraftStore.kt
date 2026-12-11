@@ -9,8 +9,6 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -222,7 +220,7 @@ class EncryptedPrivateTextDraftStore(
             binding.projectId), binding.workId)
         require(directory.canonicalFile.parentFile?.name == binding.projectId &&
             directory.canonicalFile.parentFile?.parentFile?.name ==
-                QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
+            QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
             "Draft directory escapes authorized work"
         }
         return File(directory, "private-answers.aesgcm")

@@ -181,7 +181,7 @@ class ProtectedTypedReviewStore(
             plan.candidates.size == findings.size &&
             findings.isNotEmpty() && findings.size <= 30 &&
             findings.map { it.targetPath } ==
-                plan.candidates.map { it.targetPath } &&
+            plan.candidates.map { it.targetPath } &&
             decisions.keys == findings.map { it.targetPath }.toSet() &&
             findings.all { !it.canTransfer && !it.canFinalize && !it.canUpload }) {
             "Typed review is not bound to current native schema and work"
@@ -216,7 +216,7 @@ class ProtectedTypedReviewStore(
             !java.nio.file.Files.isSymbolicLink(directory.toPath()) &&
             directory.canonicalFile.parentFile?.name == b.projectId &&
             directory.canonicalFile.parentFile?.parentFile?.name ==
-                QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
+            QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
             "Typed review escaped protected no-backup vault"
         }
         return File(directory, "typed-mapping-review.aesgcm").also {

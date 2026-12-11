@@ -1,15 +1,15 @@
 package org.odk.collect.android.recordwork
 
-import org.odk.collect.android.BuildConfig
 import org.javarosa.core.model.Constants
 import org.javarosa.core.model.data.StringData
 import org.javarosa.core.model.instance.TreeElement
+import org.odk.collect.android.BuildConfig
 import java.util.UUID
 
 /** Deliberately narrow: only reviewed re-entry, never historical transfer. */
 internal object ProtectedReentryWork {
     fun eligible(b: QuarantinedWorkDraft,
-                 amendmentsEnabled: Boolean = BuildConfig.PROTECTED_BOUND_SUBMISSIONS && BuildConfig.PROTECTED_AMENDMENTS): Boolean =
+        amendmentsEnabled: Boolean = BuildConfig.PROTECTED_BOUND_SUBMISSIONS && BuildConfig.PROTECTED_AMENDMENTS): Boolean =
         b.validationTransfers == 0 && b.sourceInstanceId != b.reservedInstanceId &&
             when (b.workType) {
                 RecordWorkType.FOLLOW_UP -> !b.requiresDeprecatedId && !b.visitKey.isNullOrBlank()
@@ -46,8 +46,10 @@ internal object ProtectedReentryWork {
         for (id in listOf(b.reservedInstanceId, b.sourceInstanceId)) {
             require(id.startsWith("uuid:") && UUID.fromString(id.removePrefix("uuid:")).toString() == id.removePrefix("uuid:"))
         }
-        return if (b.requiresDeprecatedId)
+        return if (b.requiresDeprecatedId) {
             linkedMapOf("instanceID" to b.reservedInstanceId, "deprecatedID" to b.sourceInstanceId)
-        else mapOf("instanceID" to b.reservedInstanceId)
+        } else {
+            mapOf("instanceID" to b.reservedInstanceId)
+        }
     }
 }

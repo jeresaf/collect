@@ -21,8 +21,12 @@ internal data class RemoteProtectedAttempt(
                 "projectId", "actorId", "sourceId", "targetVersionId", "formId", "instanceId",
                 "wireSha256", "acceptedSubmissionId")) { "U08_ATTEMPT_JSON_SHAPE" }
             fun id(key: String) = ProtectedWireCommitment.uuid(obj.get(key) as String)
-            val wire = if (obj.isNull("wireSha256")) null else (obj.get("wireSha256") as String).also {
-                require(it.matches(Regex("[0-9a-f]{64}")))
+            val wire = if (obj.isNull("wireSha256")) {
+                null
+            } else {
+                (obj.get("wireSha256") as String).also {
+                    require(it.matches(Regex("[0-9a-f]{64}")))
+                }
             }
             val accepted = if (obj.isNull("acceptedSubmissionId")) null else id("acceptedSubmissionId")
             require(accepted == null || wire != null)
@@ -85,7 +89,7 @@ internal class ProtectedAttemptRemoteClient(
         require(ProtectedReentryWork.eligible(b) && user.isNotBlank() && password.isNotBlank() &&
             user.none { it == ':' || it.isISOControl() } && password.none { it.isISOControl() } &&
             QuarantinedWorkDraftVault.sha256(b.projectId + "\n" + paths.records() + "\n" + user) ==
-                b.actorContextSha256)
+            b.actorContextSha256)
         return Account(base, user, password)
     }
 
@@ -118,8 +122,7 @@ internal class ProtectedAttemptRemoteClient(
             connection.readTimeout = 20_000
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("Cache-Control", "no-store")
-            connection.setRequestProperty("Authorization", "Basic " + Base64.encodeToString(
-                "${before.username}:${before.password}".toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            connection.setRequestProperty("Authorization", "Basic " + Base64.encodeToString("${before.username}:${before.password}".toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             if (body != null) {
                 val bytes = body.toString().toByteArray(Charsets.UTF_8)
                 require(bytes.size <= 4096)

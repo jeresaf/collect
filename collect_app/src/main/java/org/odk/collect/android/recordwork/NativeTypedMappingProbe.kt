@@ -1,9 +1,9 @@
 package org.odk.collect.android.recordwork
 
+import org.javarosa.core.model.Constants
 import org.javarosa.core.model.FormDef
 import org.javarosa.core.model.IFormElement
 import org.javarosa.core.model.QuestionDef
-import org.javarosa.core.model.Constants
 import org.javarosa.core.model.instance.InstanceInitializationFactory
 import org.javarosa.core.model.instance.TreeReference
 import org.javarosa.form.api.FormEntryController
@@ -83,10 +83,12 @@ class NativeTypedMappingProbe(private val privateCacheDirectory: File) {
                         TypedMappingVerdict.BLOCKED_CHOICE_CHANGE
                     else -> null
                 }
-                if (blocked != null && finding.verdict == TypedMappingVerdict.REVIEW_SAME_TYPE)
+                if (blocked != null && finding.verdict == TypedMappingVerdict.REVIEW_SAME_TYPE) {
                     finding.copy(verdict = blocked,
                         reason = "Reviewed historical schema reports a compatibility change")
-                else finding
+                } else {
+                    finding
+                }
             }
         } finally {
             scratch.deleteRecursively()
@@ -133,8 +135,11 @@ class NativeTypedMappingProbe(private val privateCacheDirectory: File) {
                         ?: throw IllegalArgumentException("Unsupported native answer type")
                     val choices = if (type == PrivateScalarType.SELECT_ONE ||
                         type == PrivateScalarType.SELECT_MULTI) {
-                        val control = if (type == PrivateScalarType.SELECT_ONE)
-                            Constants.CONTROL_SELECT_ONE else Constants.CONTROL_SELECT_MULTI
+                        val control = if (type == PrivateScalarType.SELECT_ONE) {
+                            Constants.CONTROL_SELECT_ONE
+                        } else {
+                            Constants.CONTROL_SELECT_MULTI
+                        }
                         require(element.controlType == control &&
                             element.dynamicChoices == null) {
                             "Dynamic or mismatched native select is not eligible"
@@ -156,7 +161,9 @@ class NativeTypedMappingProbe(private val privateCacheDirectory: File) {
                         emptyList()
                     }
                     fields[path] = PrivateScalarField(path, type, choices)
-                } else visit(element.children)
+                } else {
+                    visit(element.children)
+                }
             }
         }
         visit(def.children)

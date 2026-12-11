@@ -37,7 +37,7 @@ class ApprovedHistoricalTextImporter(private val scratchRoot: File) {
                 it.targetPath
             }.toSet() &&
             ReviewedScalarTransferProbe.sha256(source.sourceXml) ==
-                binding.sourceXmlSha256) {
+            binding.sourceXmlSha256) {
             "Approval, historical data and READY work identity no longer match"
         }
         val review = MappingReviewSnapshot(
@@ -60,7 +60,9 @@ class ApprovedHistoricalTextImporter(private val scratchRoot: File) {
         val proposed = linkedMapOf<String, String>()
         for (field in plan.candidates) {
             if (approved.decisions[field.targetPath] !=
-                MappingDecision.REQUEST_REVIEWED_TRANSFER) continue
+                MappingDecision.REQUEST_REVIEWED_TRANSFER) {
+                continue
+            }
             require(field.safeScalarProposal &&
                 field.risks.isEmpty() &&
                 field.sourcePath == field.targetPath &&

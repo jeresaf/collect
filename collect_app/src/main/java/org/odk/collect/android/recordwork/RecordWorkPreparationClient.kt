@@ -229,7 +229,9 @@ class RecordWorkPreparationClient(
                         expectedTargetFormId = json.getString("targetFormId"),
                         expectedTargetVersion = json.getString("targetFormVersion")
                     )
-                } else null,
+                } else {
+                    null
+                },
                 mappingPlan = if (assessCrossVersion) {
                     HistoricalSchemaMappingEngine.plan(
                         workId = workId,
@@ -239,17 +241,25 @@ class RecordWorkPreparationClient(
                         sourceXml = json.getString("sourceXml"),
                         // Earlier M3 versions legitimately return no historical
                         // definition. Never substitute the current target form.
-                        sourceXFormXml = if (json.isNull("sourceXFormXml")) null
-                            else json.getString("sourceXFormXml"),
+                        sourceXFormXml = if (json.isNull("sourceXFormXml")) {
+                            null
+                        } else {
+                            json.getString("sourceXFormXml")
+                        },
                         targetXFormXml = json.getString("targetXFormXml"),
                         targetFormId = json.getString("targetFormId"),
                         targetFormVersion = json.getString("targetFormVersion")
                     )
-                } else null
+                } else {
+                    null
+                }
             )
             if (assessCrossVersion && nativeProbe != null) {
-                val exactSourceForm = if (json.isNull("sourceXFormXml")) null
-                    else json.getString("sourceXFormXml")
+                val exactSourceForm = if (json.isNull("sourceXFormXml")) {
+                    null
+                } else {
+                    json.getString("sourceXFormXml")
+                }
                 val plan = requireNotNull(preview.mappingPlan)
                 val native = nativeProbe.invoke(
                     plan,
@@ -263,7 +273,9 @@ class RecordWorkPreparationClient(
                     "Native validation must match the exact prepared target"
                 }
                 preview.copy(nativeStaging = native)
-            } else preview
+            } else {
+                preview
+            }
         }
     }
 
@@ -298,9 +310,9 @@ class RecordWorkPreparationClient(
                 uuid(work.getString("id")) == previouslyPrepared.workId &&
                 uuid(work.getString("sourceSubmissionId")) == previouslyPrepared.sourceSubmissionId &&
                 uuid(work.getString("targetFormVersionId")) ==
-                    previouslyPrepared.targetFormVersionId &&
+                previouslyPrepared.targetFormVersionId &&
                 RecordWorkType.valueOf(work.getString("workType")) ==
-                    previouslyPrepared.type) {
+                previouslyPrepared.type) {
                 "Work item changed after operator review"
             }
             require(previouslyPrepared.type == RecordWorkType.AMENDMENT) {
@@ -308,8 +320,11 @@ class RecordWorkPreparationClient(
             }
             val sourceXml = json.getString("sourceXml")
             val targetXml = json.getString("targetXFormXml")
-            val sourceForm = if (json.isNull("sourceXFormXml")) null
-                else json.getString("sourceXFormXml")
+            val sourceForm = if (json.isNull("sourceXFormXml")) {
+                null
+            } else {
+                json.getString("sourceXFormXml")
+            }
             val newPlan = HistoricalSchemaMappingEngine.plan(
                 workId = previouslyPrepared.workId,
                 sourceSubmissionId = previouslyPrepared.sourceSubmissionId,
@@ -379,9 +394,9 @@ class RecordWorkPreparationClient(
         return parseOrReject {
             require(latest.mappingPlan == previouslyPrepared.mappingPlan &&
                 latest.assessment?.sourceSha256 ==
-                    previouslyPrepared.assessment?.sourceSha256 &&
+                previouslyPrepared.assessment?.sourceSha256 &&
                 latest.assessment?.targetXFormSha256 ==
-                    previouslyPrepared.assessment?.targetXFormSha256 &&
+                previouslyPrepared.assessment?.targetXFormSha256 &&
                 latest.sourceInstanceId != null &&
                 latest.sourceInstanceId == previouslyPrepared.sourceInstanceId &&
                 latest.visitKey == previouslyPrepared.visitKey &&
@@ -444,8 +459,11 @@ class RecordWorkPreparationClient(
             require(visit == binding.visitKey) { "Visit identity changed" }
             val sourceXml = json.getString("sourceXml")
             val targetXForm = json.getString("targetXFormXml")
-            val sourceForm = if (json.isNull("sourceXFormXml")) null
-                else json.getString("sourceXFormXml")
+            val sourceForm = if (json.isNull("sourceXFormXml")) {
+                null
+            } else {
+                json.getString("sourceXFormXml")
+            }
             val plan = HistoricalSchemaMappingEngine.plan(
                 workId = binding.workId,
                 sourceSubmissionId = binding.sourceSubmissionId,
@@ -463,7 +481,7 @@ class RecordWorkPreparationClient(
                 plan.sourceXFormSha256 == binding.sourceXFormSha256 &&
                 plan.candidates.size == binding.reviewedPaths &&
                 JavaRosaPrivateTextSession.sha256(sourceXml) ==
-                    binding.sourceXmlSha256 &&
+                binding.sourceXmlSha256 &&
                 (binding.workType != RecordWorkType.AMENDMENT ||
                     (sourceForm != null && plan.sourceFormId == binding.targetFormId &&
                         MappingRisk.SOURCE_SCHEMA_MISMATCH !in plan.globalRisks))) {
@@ -506,12 +524,12 @@ class RecordWorkPreparationClient(
                 work.getString("state") == "READY" &&
                 uuid(work.getString("id")) == binding.workId &&
                 uuid(work.getString("sourceSubmissionId")) ==
-                    binding.sourceSubmissionId &&
+                binding.sourceSubmissionId &&
                 uuid(work.getString("targetFormVersionId")) ==
-                    binding.targetFormVersionId &&
+                binding.targetFormVersionId &&
                 work.getString("sourceInstanceId") == binding.sourceInstanceId &&
                 RecordWorkType.valueOf(work.getString("workType")) ==
-                    RecordWorkType.AMENDMENT &&
+                RecordWorkType.AMENDMENT &&
                 work.optString("visitKey").let { it.isBlank() || it == "null" }) {
                 "Server revoked or changed reviewed amendment while fetching source"
             }
@@ -534,7 +552,7 @@ class RecordWorkPreparationClient(
                 fresh.sourceXFormSha256 == binding.sourceXFormSha256 &&
                 fresh.targetXFormSha256 == binding.targetXFormSha256 &&
                 ReviewedScalarTransferProbe.sha256(sourceXml) ==
-                    binding.sourceXmlSha256 &&
+                binding.sourceXmlSha256 &&
                 fresh.targetFormId == binding.targetFormId &&
                 fresh.targetVersion == binding.targetVersion) {
                 "Exact original answers or source/target schemas changed"
@@ -576,7 +594,7 @@ class RecordWorkPreparationClient(
                 uuid(work.getString("targetFormVersionId")) == binding.targetFormVersionId &&
                 work.getString("sourceInstanceId") == binding.sourceInstanceId &&
                 RecordWorkType.valueOf(work.getString("workType")) ==
-                    RecordWorkType.AMENDMENT &&
+                RecordWorkType.AMENDMENT &&
                 work.optString("visitKey").let { it.isBlank() || it == "null" }) {
                 "Server work ownership or identity changed"
             }
@@ -599,7 +617,7 @@ class RecordWorkPreparationClient(
                 current.sourceXFormSha256 == binding.sourceXFormSha256 &&
                 current.targetXFormSha256 == binding.targetXFormSha256 &&
                 ReviewedScalarTransferProbe.sha256(sourceXml) ==
-                    binding.sourceXmlSha256) {
+                binding.sourceXmlSha256) {
                 "Historical source, target or record changed after authorization"
             }
             val findings = NativeTypedMappingProbe(privateCacheDirectory)

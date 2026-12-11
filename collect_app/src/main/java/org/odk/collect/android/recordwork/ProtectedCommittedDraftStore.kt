@@ -111,11 +111,13 @@ internal class ProtectedCommittedDraftStore(
             }
             return ProtectedCommittedDraft(id, evidence)
         } finally {
-            if (owned) synchronized(lock) {
-                activeCandidates.remove(candidate.absolutePath)
-                if (!published) {
-                    removeCandidateTree(binding, candidate)
-                    check(candidateMarker(area, id).delete())
+            if (owned) {
+                synchronized(lock) {
+                    activeCandidates.remove(candidate.absolutePath)
+                    if (!published) {
+                        removeCandidateTree(binding, candidate)
+                        check(candidateMarker(area, id).delete())
+                    }
                 }
             }
         }
@@ -251,8 +253,10 @@ internal class ProtectedCommittedDraftStore(
                     current.inventoryDigest)
                 val ciphertextDigest = persistence.verifyOrCreate(bytes, allowCreate)
                 val persisted = ProtectedPersistedPackage(evidence, ciphertextDigest)
-                if (consume != null) persistence.withVerifiedContent(bytes, ciphertextDigest) {
-                    consume(persisted, it)
+                if (consume != null) {
+                    persistence.withVerifiedContent(bytes, ciphertextDigest) {
+                        consume(persisted, it)
+                    }
                 }
                 persisted
             }
@@ -269,8 +273,8 @@ internal class ProtectedCommittedDraftStore(
     /** Attempted package recovery is strictly read-only. No editor/native
      * session, READY authorization, generation creation or repair. */
     internal fun attemptedPackageEvidence(binding: QuarantinedWorkDraft,
-                                          attempt: ProtectedSubmittedReceipt,
-                                          consume: ((ByteArray) -> Unit)? = null): ProtectedAttemptedPackageEvidence =
+        attempt: ProtectedSubmittedReceipt,
+        consume: ((ByteArray) -> Unit)? = null): ProtectedAttemptedPackageEvidence =
         synchronized(lock) {
             require(ProtectedSubmissionAttemptGuard.hasAttempt(root, binding))
             require(QuarantinedWorkDraftVault(root).read(binding.projectId, binding.workId,
@@ -351,8 +355,7 @@ internal class ProtectedCommittedDraftStore(
             val candidate = File(area, id)
             if (id != current?.generation && candidate.absolutePath in activeCandidates) continue
             val clear = cipher.open(marker.readBytes(), markerAad(b, id))
-            try { require(String(clear, Charsets.UTF_8) == id) }
-            finally { clear.fill(0) }
+            try { require(String(clear, Charsets.UTF_8) == id) } finally { clear.fill(0) }
             if (id != current?.generation) removeCandidateTree(b, candidate)
             check(marker.delete()) { "Abandoned generation marker could not be removed" }
         }
@@ -393,8 +396,7 @@ internal class ProtectedCommittedDraftStore(
 
     private fun checkBinding(binding: QuarantinedWorkDraft) {
         ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
-        require(QuarantinedWorkDraftVault(root).read(
-            binding.projectId, binding.workId, binding.actorContextSha256) == binding)
+        require(QuarantinedWorkDraftVault(root).read(binding.projectId, binding.workId, binding.actorContextSha256) == binding)
     }
 
     private fun area(binding: QuarantinedWorkDraft): File {

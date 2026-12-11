@@ -2,7 +2,6 @@ package org.odk.collect.android.recordwork
 
 import org.javarosa.model.xform.XFormsModule
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -47,7 +46,7 @@ class JavaRosaPrivateTextSessionTest {
             $extraBody
           </h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
 
     private fun session(
         form: String = xform("2"),

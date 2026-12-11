@@ -47,7 +47,7 @@ class ApprovedHistoricalTextImporterTest {
             <input ref="/data/count"><label>Count</label></input>
           </h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
 
     private val oldForm = form("1")
     private val targetForm = form("2")
@@ -75,9 +75,11 @@ class ApprovedHistoricalTextImporterTest {
         )
         val snapshot = HistoricalMappingReview(plan).apply {
             plan.candidates.forEach { candidate ->
-                decide(candidate.targetPath, if (candidate.targetPath == "/data/name")
+                decide(candidate.targetPath, if (candidate.targetPath == "/data/name") {
                     MappingDecision.REQUEST_REVIEWED_TRANSFER
-                else MappingDecision.REENTER)
+                } else {
+                    MappingDecision.REENTER
+                })
             }
         }.snapshot()
         val evidence = ReviewedScalarTransferProbe(

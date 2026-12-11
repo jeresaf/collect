@@ -129,8 +129,7 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
         val mixed = intent.getBooleanExtra(QuarantinedCombinedDraftActivity.EXTRA_MIXED, false)
         if (mixed) {
             require(ProtectedReentryWork.eligible(binding))
-            val approval = requireNotNull(ProtectedMappingApprovalStore(
-                noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()).read(binding, prepared.plan))
+            val approval = requireNotNull(ProtectedMappingApprovalStore(noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()).read(binding, prepared.plan))
             require(approval.decisions.values.all { it == MappingDecision.REENTER })
         }
         val session = JavaRosaPrivateRepeatAnswerSession(
@@ -173,8 +172,9 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
                 Readback(authorized, draft)
             }
             runOnUiThread {
-                if (token != generation || isFinishing || isDestroyed)
+                if (token != generation || isFinishing || isDestroyed) {
                     return@runOnUiThread
+                }
                 spinner.visibility = View.GONE
                 result.onSuccess { render(it) }.onFailure { deny(it) }
             }
@@ -191,9 +191,11 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
         status.text = getString(
             R.string.private_repeat_answer_ready,
             rowId,
-            if (readback.draft.hasSavedAnswers)
+            if (readback.draft.hasSavedAnswers) {
                 getString(R.string.private_repeat_answer_restored)
-            else getString(R.string.private_repeat_answer_new)
+            } else {
+                getString(R.string.private_repeat_answer_new)
+            }
         )
         readback.authorized.fields.forEach { field ->
             fieldsContainer.addView(TextView(this).apply {
@@ -220,8 +222,11 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
                     else -> ""
                 }
                 filters = arrayOf(InputFilter.LengthFilter(
-                    if (field.type == PrivateScalarType.TEXT)
-                        JavaRosaPrivateRepeatAnswerSession.MAX_TEXT else 40
+                    if (field.type == PrivateScalarType.TEXT) {
+                        JavaRosaPrivateRepeatAnswerSession.MAX_TEXT
+                    } else {
+                        40
+                    }
                 ))
                 setSingleLine(field.type != PrivateScalarType.TEXT)
                 setText(readback.draft.values[field.path].orEmpty())
@@ -263,8 +268,9 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
                 }
             }
             runOnUiThread {
-                if (token != generation || isFinishing || isDestroyed)
+                if (token != generation || isFinishing || isDestroyed) {
                     return@runOnUiThread
+                }
                 spinner.visibility = View.GONE
                 result.onSuccess {
                     status.setText(R.string.private_repeat_answer_saved)
@@ -284,15 +290,19 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
             !runCatching {
                 QuarantinedWorkDraftVault(noBackupFilesDir)
                     .read(projectId, workId, actorHash()) != null
-            }.getOrDefault(false)) return deny()
-        startActivity(QuarantinedConflictReviewActivity.intentFor(
-            this, projectId, workId))
+            }.getOrDefault(false)) {
+            return deny()
+        }
+        startActivity(QuarantinedConflictReviewActivity.intentFor(this, projectId, workId))
     }
 
     private fun deny(error: Throwable? = null) {
         val outcome = error?.let { ProtectedWorkRecovery.forFailure(it) }
-        recoveryButton.visibility = if (outcome?.mayManuallyReviewServerRecords == true)
-            View.VISIBLE else View.GONE
+        recoveryButton.visibility = if (outcome?.mayManuallyReviewServerRecords == true) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         recoveryButton.isEnabled = outcome?.mayManuallyReviewServerRecords == true
         openedBinding = null
         openedFields = emptyList()
@@ -301,8 +311,11 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
         fieldsContainer.removeAllViews()
         save.isEnabled = false
         spinner.visibility = View.GONE
-        if (error == null) status.setText(R.string.private_repeat_answer_denied)
-        else status.text = ProtectedWorkRecovery.forFailure(error).message
+        if (error == null) {
+            status.setText(R.string.private_repeat_answer_denied)
+        } else {
+            status.text = ProtectedWorkRecovery.forFailure(error).message
+        }
     }
 
     override fun onStop() {
@@ -318,7 +331,9 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
         if (projectId.isNotBlank() && validUuid(workId) &&
             validUuid(rowId) && activeProjectMatches()) {
             open()
-        } else deny()
+        } else {
+            deny()
+        }
     }
 
     override fun onDestroy() {

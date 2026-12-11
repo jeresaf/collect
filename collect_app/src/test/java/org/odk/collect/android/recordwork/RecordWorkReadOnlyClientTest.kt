@@ -12,8 +12,8 @@ import org.mockito.kotlin.whenever
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
 import org.odk.collect.shared.settings.Settings
-import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -91,8 +91,7 @@ class RecordWorkReadOnlyClientTest {
         val malformed = json.replace("\"amendmentSuperseded\":false",
             "\"amendmentSuperseded\":\"false\"")
         var refused = false
-        try { RecordWorkJsonParser.records(malformed) }
-        catch (_: RuntimeException) { refused = true }
+        try { RecordWorkJsonParser.records(malformed) } catch (_: RuntimeException) { refused = true }
         assertTrue("Malformed server revision admission must fail closed", refused)
     }
 

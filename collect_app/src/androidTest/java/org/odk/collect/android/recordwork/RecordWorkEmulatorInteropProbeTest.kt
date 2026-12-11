@@ -52,7 +52,9 @@ class RecordWorkEmulatorInteropProbeTest {
                    "submittedAt":"2026-11-23T11:00:00Z","amendmentSuperseded":false}
                 ]
                 """.trimIndent()
-            } else "[]"
+            } else {
+                "[]"
+            }
             response(200, responseBody)
         }
         val snapshot = client.load(project)
@@ -165,7 +167,6 @@ class RecordWorkEmulatorInteropProbeTest {
         mock<HttpURLConnection>().also { http ->
             whenever(http.responseCode).thenReturn(status)
             whenever(http.contentType).thenReturn("application/json")
-            whenever(http.inputStream).thenReturn(ByteArrayInputStream(
-                body.toByteArray(StandardCharsets.UTF_8)))
+            whenever(http.inputStream).thenReturn(ByteArrayInputStream(body.toByteArray(StandardCharsets.UTF_8)))
         }
 }

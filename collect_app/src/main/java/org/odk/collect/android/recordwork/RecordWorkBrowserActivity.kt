@@ -3,11 +3,11 @@ package org.odk.collect.android.recordwork
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
-import org.odk.collect.android.BuildConfig
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import org.odk.collect.android.BuildConfig
 import org.odk.collect.android.R
 import org.odk.collect.android.injection.DaggerUtils
 import org.odk.collect.settings.SettingsProvider
@@ -211,8 +211,7 @@ class RecordWorkBrowserActivity : LocalizedActivity() {
                     isEnabled = entry.state != ProtectedSubmissionQueue.State.UNAVAILABLE
                     setOnClickListener {
                         if (activeSession() == session) {
-                            startActivity(QuarantinedCombinedDraftActivity.intentFor(
-                                this@RecordWorkBrowserActivity, session.projectId, entry.workId))
+                            startActivity(QuarantinedCombinedDraftActivity.intentFor(this@RecordWorkBrowserActivity, session.projectId, entry.workId))
                         } else {
                             refresh()
                         }
@@ -268,7 +267,9 @@ class RecordWorkBrowserActivity : LocalizedActivity() {
             }.getOrDefault(ProtectedQueueStatusReader.Status.UNAVAILABLE)
             runOnUiThread {
                 if (generation != requestGeneration || isFinishing || isDestroyed ||
-                    label.parent !== localQueue) return@runOnUiThread
+                    label.parent !== localQueue) {
+                    return@runOnUiThread
+                }
                 if (activeSession() != session) {
                     clearLocalQueue()
                     return@runOnUiThread

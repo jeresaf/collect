@@ -180,7 +180,7 @@ class QuarantinedPrivateImageStore(
         )
         require(dir.canonicalFile.parentFile?.name == binding.projectId &&
             dir.canonicalFile.parentFile?.parentFile?.name ==
-                QuarantinedWorkDraftVault.VAULT_DIRECTORY &&
+            QuarantinedWorkDraftVault.VAULT_DIRECTORY &&
             dir.isDirectory && !java.nio.file.Files.isSymbolicLink(dir.toPath())) {
             "Protected asset path escaped its work item"
         }

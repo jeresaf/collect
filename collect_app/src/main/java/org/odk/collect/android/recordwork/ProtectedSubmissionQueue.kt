@@ -34,7 +34,9 @@ internal class ProtectedSubmissionQueue(private val root: File) {
                     require(++count <= MAX_DIRECTORIES) { "Local queue scan limit exceeded" }
                     val work = child.toFile()
                     if (!canonicalUuid(work.name) || Files.isSymbolicLink(child) ||
-                        !work.isDirectory || work.canonicalFile != work.absoluteFile) continue
+                        !work.isDirectory || work.canonicalFile != work.absoluteFile) {
+                        continue
+                    }
                     // Do not display or count a foreign/corrupt binding.
                     val b = runCatching { vault.read(projectId, work.name, actorContextSha256) }
                         .getOrNull() ?: continue
@@ -66,8 +68,11 @@ internal class ProtectedSubmissionQueue(private val root: File) {
                 present("submitted-receipt.aesgcm") || present(".submitted-receipt-write")) {
                 return State.RECEIPT_RECHECK
             }
-            return if (ProtectedSubmissionAttemptGuard.hasBoundAttempt(base, b))
-                State.BOUND_STATUS_REQUIRED else State.LEGACY_UNCONFIRMED
+            return if (ProtectedSubmissionAttemptGuard.hasBoundAttempt(base, b)) {
+                State.BOUND_STATUS_REQUIRED
+            } else {
+                State.LEGACY_UNCONFIRMED
+            }
         }
 
         // A stale generation or malformed file is still only a candidate.

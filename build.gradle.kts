@@ -26,6 +26,48 @@ buildscript {
 }
 
 allprojects {
+    // C06-R6: align audited host-tool configurations only.
+    configurations.configureEach {
+        val hostConfig = name
+        resolutionStrategy.eachDependency {
+            if (hostConfig in setOf("androidLintTool", "unified-test-platform-android-test-plugin-result-listener-gradle") &&
+                requested.group == "org.apache.commons" && requested.name == "commons-lang3") {
+                useVersion("3.18.0")
+                because("C06-R6 scoped host-tool security candidate")
+            }
+            if (hostConfig in setOf("checkstyle") &&
+                requested.group == "org.apache.commons" && requested.name == "commons-lang3") {
+                useVersion("3.18.0")
+                because("C06-R6 scoped host-tool security candidate")
+            }
+            if (hostConfig in setOf("androidLintTool", "unified-test-platform-android-test-plugin-result-listener-gradle") &&
+                requested.group == "org.apache.httpcomponents" && requested.name == "httpclient") {
+                useVersion("4.5.14")
+                because("C06-R6 scoped host-tool security candidate")
+            }
+            if (hostConfig in setOf("checkstyle") &&
+                requested.group == "org.codehaus.plexus" && requested.name == "plexus-utils") {
+                useVersion("3.6.1")
+                because("C06-R6 scoped host-tool security candidate")
+            }
+            if (hostConfig in setOf("ktlint") &&
+                requested.group == "ch.qos.logback" && requested.name == "logback-core") {
+                useVersion("1.5.34")
+                because("C06-R6 scoped host-tool security candidate")
+            }
+            if (hostConfig in setOf("ktlint") &&
+                requested.group == "ch.qos.logback" && requested.name == "logback-classic") {
+                useVersion("1.5.34")
+                because("C06-R6 scoped host-tool security candidate")
+            }
+            if (hostConfig in setOf("ktlint") &&
+                requested.group == "org.slf4j" && requested.name == "slf4j-api") {
+                useVersion("2.0.18")
+                because("C06-R6 scoped host-tool security candidate")
+            }
+        }
+    }
+
     // C06-R5: candidate alignment for UTP host tools only.
     configurations.configureEach {
         if (name in setOf("unified-test-platform-core",

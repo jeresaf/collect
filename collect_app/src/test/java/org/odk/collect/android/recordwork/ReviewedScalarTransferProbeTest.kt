@@ -43,7 +43,7 @@ class ReviewedScalarTransferProbeTest {
             <input ref="/data/count"><label>Count</label></input>
           </h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
 
     private val original = form("1")
     private val current = form("2")
@@ -171,9 +171,11 @@ class ReviewedScalarTransferProbeTest {
     ): MappingReviewSnapshot = HistoricalMappingReview(p).apply {
         p.candidates.forEach {
             decide(it.targetPath,
-                if (copyName && it.targetPath == "/data/name")
+                if (copyName && it.targetPath == "/data/name") {
                     MappingDecision.REQUEST_REVIEWED_TRANSFER
-                else MappingDecision.REENTER)
+                } else {
+                    MappingDecision.REENTER
+                })
         }
     }.snapshot()
 

@@ -263,10 +263,12 @@ class JavaRosaPrivateRepeatAnswerSession(
             val receipt = directReceipts[path]
             val token = receipt?.let {
                 require(it.fieldPath == path && !it.canFinalize && !it.canSubmit)
-                val opaque = "protected-" + QuarantinedWorkDraftVault.sha256(
-                    binding.reservedInstanceId + "\n" + path + "\n" + it.sha256)
-                if (useAttachmentNames) ProtectedNativePackageBuilder.filename(
-                    binding, "direct" to path, it.mime, it.sha256) else opaque
+                val opaque = "protected-" + QuarantinedWorkDraftVault.sha256(binding.reservedInstanceId + "\n" + path + "\n" + it.sha256)
+                if (useAttachmentNames) {
+                    ProtectedNativePackageBuilder.filename(binding, "direct" to path, it.mime, it.sha256)
+                } else {
+                    opaque
+                }
             }
             if (token != null) form.setValue(StringData(token), leaf, true)
             references["direct" to path] = leaf to token
@@ -274,8 +276,11 @@ class JavaRosaPrivateRepeatAnswerSession(
         fun assertScalars() {
             for ((leaf, type, answer) in scalars) {
                 val actual = form.instance.resolveReference(leaf)?.value?.value
-                require(if (answer == null) actual == null
-                    else actual != null && matches(type, answer.value, actual)) {
+                require(if (answer == null) {
+                    actual == null
+                } else {
+                    actual != null && matches(type, answer.value, actual)
+                }) {
                     "Recovered scalar answer changed in combined native model"
                 }
             }
@@ -285,8 +290,11 @@ class JavaRosaPrivateRepeatAnswerSession(
                 add(root, 0)
                 add(name, ordinal)
             }
-            val node = if (ordinal == 0 && initial.size == 1) initial.single()
-                else form.instance.copyNode(template, rowRef)
+            val node = if (ordinal == 0 && initial.size == 1) {
+                initial.single()
+            } else {
+                form.instance.copyNode(template, rowRef)
+            }
             require(node.mult == ordinal && node.numChildren ==
                 group.fields.size + group.imagePaths.size)
             require((0 until node.numChildren).all { node.getChildAt(it).value == null })
@@ -301,9 +309,13 @@ class JavaRosaPrivateRepeatAnswerSession(
                     native.value == null)
                 val raw = savedAnswers[row.rowId]?.get(field.path).orEmpty()
                 require(raw.length <= MAX_TEXT && '\u0000' !in raw)
-                val answer = if (raw.isEmpty()) null else parse(field.type, raw).let {
-                    require(it.second == raw && form.evaluateConstraint(leaf, it.first))
-                    it.first
+                val answer = if (raw.isEmpty()) {
+                    null
+                } else {
+                    parse(field.type, raw).let {
+                        require(it.second == raw && form.evaluateConstraint(leaf, it.first))
+                        it.first
+                    }
                 }
                 if (answer != null) form.setValue(answer, leaf, true)
                 scalars += Triple(leaf, field.type, answer)
@@ -327,8 +339,11 @@ class JavaRosaPrivateRepeatAnswerSession(
                         binding.reservedInstanceId + "\n" + row.rowId + "\n" +
                             path + "\n" + it.sha256
                     )
-                    if (useAttachmentNames) ProtectedNativePackageBuilder.filename(
-                        binding, key, it.mime, it.sha256) else opaque
+                    if (useAttachmentNames) {
+                        ProtectedNativePackageBuilder.filename(binding, key, it.mime, it.sha256)
+                    } else {
+                        opaque
+                    }
                 }
                 if (token != null) {
                     form.setValue(StringData(token), leaf, true)
@@ -365,7 +380,7 @@ class JavaRosaPrivateRepeatAnswerSession(
             require(instance.isLeaf && instance.value == null)
             require(binding.reservedInstanceId.startsWith("uuid:") &&
                 UUID.fromString(binding.reservedInstanceId.removePrefix("uuid:")).toString() ==
-                    binding.reservedInstanceId.removePrefix("uuid:"))
+                binding.reservedInstanceId.removePrefix("uuid:"))
             form.setValue(StringData(binding.reservedInstanceId), instanceRef, true)
             require(form.instance.resolveReference(instanceRef)?.value?.value == binding.reservedInstanceId)
             assertScalars()
@@ -484,8 +499,11 @@ class JavaRosaPrivateRepeatAnswerSession(
                 val value = precise.toDouble()
                 require(value.isFinite())
                 DecimalData(value) to (
-                    if (precise.compareTo(BigDecimal.ZERO) == 0) "0"
-                    else precise.toPlainString()
+                    if (precise.compareTo(BigDecimal.ZERO) == 0) {
+                        "0"
+                    } else {
+                        precise.toPlainString()
+                    }
                 )
             }
             PrivateScalarType.DATE -> {

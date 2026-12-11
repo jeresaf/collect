@@ -19,8 +19,8 @@ internal object ProtectedWireCommitment {
     }
 
     internal fun compute(projectId: String, actorId: String, workId: String, sourceId: String,
-                         targetVersionId: String, attemptId: String, instanceId: String,
-                         workType: RecordWorkType, local: ProtectedAttemptedPackageEvidence): String {
+        targetVersionId: String, attemptId: String, instanceId: String,
+        workType: RecordWorkType, local: ProtectedAttemptedPackageEvidence): String {
         require(instanceId.startsWith("uuid:"))
         uuid(instanceId.removePrefix("uuid:"))
         require(local.xmlBytes in 1..MAX_XML_BYTES && local.xmlSha256.matches(hash))

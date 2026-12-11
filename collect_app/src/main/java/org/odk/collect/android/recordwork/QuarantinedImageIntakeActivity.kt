@@ -166,13 +166,18 @@ class QuarantinedImageIntakeActivity : LocalizedActivity() {
             })
             val previous = display.receipts[path]
             rows.addView(TextView(this).apply {
-                text = if (previous != null)
+                text = if (previous != null) {
                     getString(R.string.private_image_staged, previous.bytes)
-                else getString(R.string.private_image_missing)
+                } else {
+                    getString(R.string.private_image_missing)
+                }
             })
             rows.addView(Button(this).apply {
-                setText(if (previous == null) R.string.private_image_choose
-                    else R.string.private_image_replace)
+                setText(if (previous == null) {
+                    R.string.private_image_choose
+                } else {
+                    R.string.private_image_replace
+                })
                 isAllCaps = false
                 setOnClickListener {
                     chosenPath = path

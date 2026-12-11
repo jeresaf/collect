@@ -37,6 +37,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
     private var generation = 0
     private var chosenType: RecordWorkType? = null
     private var chosenTarget: RecordTargetVersion? = null
+
     // Review choices live only in this activity; never used to create a draft.
     private var pathReview: HistoricalMappingReview? = null
     private var attemptSpec: String? = null
@@ -44,6 +45,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
 
     private val projectId get() = intent.getStringExtra(EXTRA_PROJECT).orEmpty()
     private val sourceId get() = intent.getStringExtra(EXTRA_SOURCE).orEmpty()
+
     // Untrusted UI hint only. The backend locks and rechecks the source when
     // creating a new AMENDMENT. Missing data (older server) denies this path.
     private val sourceMayAmend get() = intent.getBooleanExtra(EXTRA_SOURCE_CAN_AMEND, false)
@@ -197,7 +199,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
             .setMessage(R.string.work_confirm_message)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                val spec = "${sourceId}:${type.name}:${target.targetFormVersionId}:${visit.orEmpty()}"
+                val spec = "$sourceId:${type.name}:${target.targetFormVersionId}:${visit.orEmpty()}"
                 if (attemptSpec != spec || attemptId == null) {
                     attemptSpec = spec
                     attemptId = "m4b2-${UUID.randomUUID()}"
@@ -286,7 +288,9 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
                 if (plan.removedSourcePaths.isNotEmpty()) {
                     "\n" + getString(R.string.mapping_review_removed) +
                         "\n" + plan.removedSourcePaths.take(12).joinToString("\n")
-                } else ""
+                } else {
+                    ""
+                }
         }
         val native = prepared.nativeStaging
         val nativeStatus = if (native != null && native.targetJavaRosaInitialized) {
@@ -309,9 +313,9 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
         pathReview = review
         val mayCheckTransfers =
             prepared.type == RecordWorkType.AMENDMENT &&
-            prepared.nativeStaging?.targetJavaRosaInitialized == true &&
-            prepared.nativeStaging?.historicalJavaRosaInitialized == true &&
-            plan.candidates.size <= MAX_VISIBLE_REVIEW_FIELDS
+                prepared.nativeStaging?.targetJavaRosaInitialized == true &&
+                prepared.nativeStaging?.historicalJavaRosaInitialized == true &&
+                plan.candidates.size <= MAX_VISIBLE_REVIEW_FIELDS
         val validationButton = Button(this).apply {
             isAllCaps = false
             setText(R.string.mapping_validate_reviewed_transfers)
@@ -347,7 +351,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
             ((prepared.type == RecordWorkType.AMENDMENT &&
                 prepared.nativeStaging?.historicalJavaRosaInitialized == true) ||
                 (prepared.type == RecordWorkType.FOLLOW_UP &&
-                !prepared.visitKey.isNullOrBlank()))
+                    !prepared.visitKey.isNullOrBlank()))
         val stageButton = Button(this).apply {
             isAllCaps = false
             setText(R.string.mapping_quarantine_stage)
@@ -405,8 +409,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
                                         isAllCaps = false
                                         setText(R.string.private_combined_open)
                                         setOnClickListener {
-                                            startActivity(QuarantinedCombinedDraftActivity.intentFor(
-                                                this@RecordWorkPrepareActivity, projectId, binding.workId))
+                                            startActivity(QuarantinedCombinedDraftActivity.intentFor(this@RecordWorkPrepareActivity, projectId, binding.workId))
                                         }
                                     })
                                 }

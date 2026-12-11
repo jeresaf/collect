@@ -26,8 +26,11 @@ class QuarantinedConflictReviewTest {
             targetFormId = "household",
             targetVersion = "2.0",
             workType = type,
-            visitKey = if (type == RecordWorkType.FOLLOW_UP)
-                "visit-2" else null,
+            visitKey = if (type == RecordWorkType.FOLLOW_UP) {
+                "visit-2"
+            } else {
+                null
+            },
             reservedInstanceId = reserved,
             sourceXmlSha256 = "b".repeat(64),
             sourceXFormSha256 = "c".repeat(64),

@@ -1,8 +1,8 @@
 package org.odk.collect.android.widgets.interfaces;
 
+import androidx.annotation.Nullable;
 import org.javarosa.core.model.data.IAnswerData;
 
-import javax.annotation.Nullable;
 
 /**
  * @author James Knight

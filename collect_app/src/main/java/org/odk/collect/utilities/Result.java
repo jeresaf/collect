@@ -1,6 +1,6 @@
 package org.odk.collect.utilities;
 
-import javax.annotation.Nullable;
+import androidx.annotation.Nullable;
 
 /**
  * Based on https://kotlinlang.org/api/latest/jvm/stdlib/kotlin/-result/ which is not

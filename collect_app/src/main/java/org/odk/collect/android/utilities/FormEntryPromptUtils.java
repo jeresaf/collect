@@ -18,12 +18,12 @@ package org.odk.collect.android.utilities;
 
 import android.text.SpannableStringBuilder;
 
+import androidx.annotation.Nullable;
 import org.javarosa.core.model.instance.TreeElement;
 import org.javarosa.form.api.FormEntryPrompt;
 import java.util.List;
 import java.util.Optional;
 
-import javax.annotation.Nullable;
 
 public final class FormEntryPromptUtils {
 

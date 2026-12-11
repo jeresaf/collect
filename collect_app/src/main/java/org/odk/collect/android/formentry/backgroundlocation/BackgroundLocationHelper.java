@@ -4,6 +4,7 @@ import static org.odk.collect.settings.keys.ProjectKeys.KEY_BACKGROUND_LOCATION;
 
 import android.location.Location;
 
+import androidx.annotation.Nullable;
 import org.odk.collect.android.activities.FormFillingActivity;
 import org.odk.collect.android.application.Collect;
 import org.odk.collect.android.formentry.FormSession;
@@ -15,7 +16,6 @@ import org.odk.collect.androidshared.system.PlayServicesChecker;
 import org.odk.collect.permissions.PermissionsProvider;
 import org.odk.collect.shared.settings.Settings;
 
-import javax.annotation.Nullable;
 
 /**
  * Wrapper on resources needed by {@link BackgroundLocationManager} to make testing easier.

@@ -26,6 +26,54 @@ buildscript {
 }
 
 allprojects {
+    // C06-R3: align the vulnerable host/JVM-test BC family, not app classpaths.
+    configurations.configureEach {
+        val configName = name.lowercase(java.util.Locale.ROOT)
+        if (configName.startsWith("unified-test-platform-") ||
+            configName == "androidlinttool" ||
+            configName.contains("unittest") ||
+            configName in setOf("testcompileclasspath", "testruntimeclasspath")) {
+            resolutionStrategy.eachDependency {
+                if (requested.group == "org.bouncycastle" &&
+                    requested.name in setOf("bcprov-jdk18on", "bcpkix-jdk18on", "bcutil-jdk18on")) {
+                    useVersion("1.86")
+                    because("C06-R3 scoped security candidate")
+                }
+            }
+        }
+    }
+
+    // Resolve only configurations whose existing locks contain the affected family.
+    tasks.register("resolveC06R3Locks") {
+        doLast {
+            val lock = project.file("gradle.lockfile")
+            if (lock.isFile) {
+                val targetConfigs = lock.readLines()
+                    .filter { line ->
+                        line.startsWith("org.bouncycastle:") &&
+                            line.substringBefore("=").substringAfterLast(":") in setOf("1.79", "1.81") &&
+                            line.substringBefore("=").substringAfter(":").substringBefore(":") in
+                                setOf("bcprov-jdk18on", "bcpkix-jdk18on", "bcutil-jdk18on")
+                    }
+                    .flatMap { it.substringAfter("=").split(",") }
+                    .filter {
+                        val n = it.lowercase(java.util.Locale.ROOT)
+                        n.startsWith("unified-test-platform-") || n == "androidlinttool" ||
+                            n.contains("unittest") || n in setOf("testcompileclasspath", "testruntimeclasspath")
+                    }.distinct().sorted()
+                targetConfigs.forEach { configName ->
+                    val config = configurations.getByName(configName)
+                    check(config.isCanBeResolved) { "Non-resolvable configuration: $configName" }
+                    val unresolved = config.incoming.resolutionResult.allDependencies
+                        .filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
+                    check(unresolved.isEmpty()) {
+                        unresolved.joinToString("; ") { it.failure.message ?: it.requested.toString() }
+                    }
+                }
+            }
+        }
+    }
+
     dependencyLocking {
         lockAllConfigurations()
         // Can't be locked, see https://github.com/gradle/gradle/issues/21396

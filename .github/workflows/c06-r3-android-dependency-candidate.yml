@@ -23,9 +23,18 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Classify original locked configurations
+      - name: Check out pre-candidate locks for independent comparison
+        uses: actions/checkout@v4
+        with:
+          ref: a832f66ee5562cfa121601a4a777f001215d4482
+          path: .c06-baseline
+          persist-credentials: false
+      - name: Verify committed dependency scope against original locks
         run: |
-          python3 ci/gradle_dependency_scope.py --self-test --output "$RUNNER_TEMP/c06-r3/baseline.json"
+          set -euo pipefail
+          python3 ci/gradle_dependency_scope.py --self-test --root .c06-baseline --output "$RUNNER_TEMP/c06-r3/baseline.json"
+          rm -rf .c06-baseline
+          python3 ci/gradle_dependency_scope.py --baseline "$RUNNER_TEMP/c06-r3/baseline.json" --output "$RUNNER_TEMP/c06-r3/candidate.json"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,103 +69,6 @@ jobs:
           restore-keys: |
             u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
             u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
-      - name: Apply Bouncy Castle candidate only in disposable checkout
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("build.gradle.kts")
-          s = p.read_text()
-          anchor = "allprojects {\n"
-          assert s.count(anchor) == 1
-          candidate = '''    // C06-R3: align the vulnerable host/JVM-test BC family, not app classpaths.
-              configurations.configureEach {
-                  val configName = name.lowercase(java.util.Locale.ROOT)
-                  if (configName.startsWith("unified-test-platform-") ||
-                      configName == "androidlinttool" ||
-                      configName.contains("unittest") ||
-                      configName in setOf("testcompileclasspath", "testruntimeclasspath")) {
-                      resolutionStrategy.eachDependency {
-                          if (requested.group == "org.bouncycastle" &&
-                              requested.name in setOf("bcprov-jdk18on", "bcpkix-jdk18on", "bcutil-jdk18on")) {
-                              useVersion("1.86")
-                              because("C06-R3 scoped security candidate")
-                          }
-                      }
-                  }
-              }
-
-          '''
-          candidate += '''    // Resolve only configurations whose existing locks contain the affected family.
-              tasks.register("resolveC06R3Locks") {
-                  doLast {
-                      val lock = project.file("gradle.lockfile")
-                      if (lock.isFile) {
-                          val targetConfigs = lock.readLines()
-                              .filter { line ->
-                                  line.startsWith("org.bouncycastle:") &&
-                                      line.substringBefore("=").substringAfterLast(":") in setOf("1.79", "1.81") &&
-                                      line.substringBefore("=").substringAfter(":").substringBefore(":") in
-                                          setOf("bcprov-jdk18on", "bcpkix-jdk18on", "bcutil-jdk18on")
-                              }
-                              .flatMap { it.substringAfter("=").split(",") }
-                              .filter {
-                                  val n = it.lowercase(java.util.Locale.ROOT)
-                                  n.startsWith("unified-test-platform-") || n == "androidlinttool" ||
-                                      n.contains("unittest") || n in setOf("testcompileclasspath", "testruntimeclasspath")
-                              }.distinct().sorted()
-                          targetConfigs.forEach { configName ->
-                              val config = configurations.getByName(configName)
-                              check(config.isCanBeResolved) { "Non-resolvable configuration: $configName" }
-                              val unresolved = config.incoming.resolutionResult.allDependencies
-                                  .filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
-                              check(unresolved.isEmpty()) {
-                                  unresolved.joinToString("; ") { it.failure.message ?: it.requested.toString() }
-                              }
-                          }
-                      }
-                  }
-              }
-
-          '''
-          p.write_text(s.replace(anchor, anchor + candidate))
-          PY
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          s = Path("build.gradle.kts").read_text()
-          endpoint = 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'
-          assert s.count(endpoint) == 2
-          (Path(os.environ["RUNNER_TEMP"]) / "c06-r3/candidate-build.gradle.kts").write_text(s.replace(endpoint, "mavenCentral()"))
-          PY
-      - name: Resolve selected family through Gradle locking
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          for attempt in 1 2 3; do
-            log="$RUNNER_TEMP/c06-r3/resolve-$attempt.log"
-            status=0
-            ./gradlew resolveC06R3Locks --update-locks org.bouncycastle:bcprov-jdk18on,org.bouncycastle:bcpkix-jdk18on,org.bouncycastle:bcutil-jdk18on --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
-            if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
-              break
-            fi
-            if [ "$attempt" = 3 ] || ! grep -Eq 'HTTP Status: 429|status code 429' "$log"; then
-              exit 1
-            fi
-            # Retry registry acquisition only; discard partial candidate locks.
-            git restore -- ':(glob)**/gradle.lockfile'
-            sleep "$((attempt * 30))"
-          done
-          cp "$RUNNER_TEMP/c06-r3/candidate-build.gradle.kts" build.gradle.kts
-          git diff --binary -- build.gradle.kts ':(glob)**/gradle.lockfile' > "$RUNNER_TEMP/c06-r3/candidate.patch"
-          python3 ci/gradle_dependency_scope.py --baseline "$RUNNER_TEMP/c06-r3/baseline.json" --output "$RUNNER_TEMP/c06-r3/candidate.json"
-          test -s "$RUNNER_TEMP/c06-r3/candidate.patch"
-      - name: Retain generated candidate before regression
-        uses: actions/upload-artifact@v4
-        with:
-          name: c06-r3-generated-candidate
-          path: ${{ runner.temp }}/c06-r3/candidate.patch
-          if-no-files-found: error
-          retention-days: 14
       - name: Test record-work contracts and compile default APKs
         run: |
           set -euo pipefail
@@ -165,6 +77,8 @@ jobs:
           ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
       - name: Verify opt-in amendment contract
         run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Verify committed lockfiles remain unchanged
+        run: git diff --exit-code -- ':(glob)**/gradle.lockfile'
       - name: Retain classification and regression evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -172,7 +86,6 @@ jobs:
           name: c06-r3-scope-and-test-evidence
           path: |
             ${{ runner.temp }}/c06-r3/*.json
-            ${{ runner.temp }}/c06-r3/resolve-*.log
             collect_app/build/test-results
           if-no-files-found: error
           retention-days: 14

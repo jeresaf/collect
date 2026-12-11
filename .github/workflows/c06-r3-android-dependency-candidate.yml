@@ -1,0 +1,110 @@
+name: C06-R3 scoped Android dependency candidate
+
+on:
+  pull_request:
+    branches: [feature/post-u08-code-consolidation]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c06-r3-android-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Classify original locked configurations
+        run: |
+          python3 ci/gradle_dependency_scope.py --self-test --output "$RUNNER_TEMP/c06-r3/baseline.json"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install locked project SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Apply Bouncy Castle candidate only in disposable checkout
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          anchor = "allprojects {\n"
+          assert s.count(anchor) == 1
+          candidate = '''    // C06-R3: align the vulnerable host/JVM-test BC family, not app classpaths.
+              configurations.configureEach {
+                  val configName = name.lowercase(java.util.Locale.ROOT)
+                  if (configName.startsWith("unified-test-platform-") ||
+                      configName == "androidlinttool" ||
+                      configName.contains("unittest") ||
+                      configName in setOf("testcompileclasspath", "testruntimeclasspath")) {
+                      resolutionStrategy.eachDependency {
+                          if (requested.group == "org.bouncycastle" &&
+                              requested.name in setOf("bcprov-jdk18on", "bcpkix-jdk18on", "bcutil-jdk18on")) {
+                              useVersion("1.86")
+                              because("C06-R3 scoped security candidate")
+                          }
+                      }
+                  }
+              }
+
+          '''
+          p.write_text(s.replace(anchor, anchor + candidate))
+          PY
+          cp build.gradle.kts "$RUNNER_TEMP/c06-r3/candidate-build.gradle.kts"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
+      - name: Resolve selected family through Gradle locking
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew resolveAndLockAll --update-locks org.bouncycastle:bcprov-jdk18on,org.bouncycastle:bcpkix-jdk18on,org.bouncycastle:bcutil-jdk18on --no-daemon --stacktrace
+          cp "$RUNNER_TEMP/c06-r3/candidate-build.gradle.kts" build.gradle.kts
+          git diff --binary -- build.gradle.kts ':(glob)**/gradle.lockfile' > "$RUNNER_TEMP/c06-r3/candidate.patch"
+          python3 ci/gradle_dependency_scope.py --baseline "$RUNNER_TEMP/c06-r3/baseline.json" --output "$RUNNER_TEMP/c06-r3/candidate.json"
+          test -s "$RUNNER_TEMP/c06-r3/candidate.patch"
+      - name: Retain generated candidate before regression
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r3-generated-candidate
+          path: ${{ runner.temp }}/c06-r3/candidate.patch
+          if-no-files-found: error
+          retention-days: 14
+      - name: Test record-work contracts and compile default APKs
+        run: |
+          set -euo pipefail
+          bash ci/u08-contract-dependency-preflight.sh
+          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Verify opt-in amendment contract
+        run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Retain classification and regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r3-scope-and-test-evidence
+          path: |
+            ${{ runner.temp }}/c06-r3/*.json
+            collect_app/build/test-results
+          if-no-files-found: error
+          retention-days: 14

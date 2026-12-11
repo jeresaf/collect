@@ -1,0 +1,112 @@
+name: C06-R6 scoped remaining host-tool candidate
+
+on:
+  push:
+    branches: [feature/c06-r6-host-tool-qualification]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c06-r6-host-tool-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install locked project SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Restore compatible locked dependency cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-c06-r6-${{ github.run_id }}
+          restore-keys: |
+            u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Prepare targeted host-tool candidate and baseline inventory
+        run: python3 ci/host_tool_candidate.py prepare --evidence "$RUNNER_TEMP/c06-r6"
+      - name: Select same repository as qualified connected runs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
+      - name: Resolve selected host-tool configurations via Gradle
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r6"
+          chmod +x gradlew
+          for attempt in 1 2 3; do
+            log="$d/resolve-$attempt.log"
+            status=0
+            ./gradlew resolveC06R6HostLocks --update-locks "$(cat "$d/coordinates.txt")" --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
+            if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
+              break
+            fi
+            if [ "$attempt" = 3 ] || ! grep -Eq 'HTTP Status: 429|status code 429' "$log"; then
+              exit 1
+            fi
+            git restore -- ':(glob)**/gradle.lockfile'
+            sleep "$((attempt * 30))"
+          done
+          python3 ci/host_tool_candidate.py verify --evidence "$d"
+          git diff --binary -- build.gradle.kts ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
+          test -s "$d/candidate.patch"
+      - name: Retain candidate patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r6-generated-host-tool-candidate
+          path: ${{ runner.temp }}/c06-r6/candidate.patch
+          if-no-files-found: error
+          retention-days: 14
+      - name: Acquire unchanged locked Robolectric runtime with strict retry
+        run: bash ci/c06-acquire-contract-runtime.sh "$RUNNER_TEMP/c06-r6"
+      - name: Test record-work contracts and compile default APKs
+        run: |
+          set -euo pipefail
+          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Resolve actual UTP host artifacts and build all protected variants
+        run: bash ci/u08-prepare-connected-dependencies.sh
+      - name: Exercise upgraded Checkstyle and ktlint on application sources
+        run: ./gradlew :collect_app:checkstyle :collect_app:ktlintCheck --no-daemon --stacktrace
+      - name: Verify opt-in amendment contract
+        run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Retain classification and regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r6-scope-and-test-evidence
+          path: |
+            ${{ runner.temp }}/c06-r6/*.json
+            ${{ runner.temp }}/c06-r6/resolve-*.log
+            ${{ runner.temp }}/c06-r6/robolectric-*.log
+            collect_app/build/test-results
+          if-no-files-found: error
+          retention-days: 14

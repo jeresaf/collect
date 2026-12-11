@@ -50,45 +50,33 @@ jobs:
           restore-keys: |
             u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
             u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
-      - name: Prepare targeted Netty candidate and baseline inventory
-        run: python3 ci/netty_host_candidate.py prepare --evidence "$RUNNER_TEMP/c06-r5"
-      - name: Select same repository as qualified connected runs
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("build.gradle.kts")
-          s = p.read_text()
-          assert s.count("mavenCentral()") == 2
-          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
-          PY
-      - name: Resolve selected Netty configurations via Gradle
+      - name: Check out immutable pre-Netty baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 2b5fedd9bcf3f99708993e24360c88d0ab38849a
+          path: .c06-netty-baseline
+          persist-credentials: false
+      - name: Validate committed host-only Netty lock changes
         run: |
           set -euo pipefail
-          d="$RUNNER_TEMP/c06-r5"
-          chmod +x gradlew
-          for attempt in 1 2 3; do
-            log="$d/resolve-$attempt.log"
-            status=0
-            ./gradlew resolveC06R5NettyLocks --update-locks "$(cat "$d/coordinates.txt")" --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
-            if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
-              break
-            fi
-            if [ "$attempt" = 3 ] || ! grep -Eq 'HTTP Status: 429|status code 429' "$log"; then
-              exit 1
-            fi
-            git restore -- ':(glob)**/gradle.lockfile'
-            sleep "$((attempt * 30))"
-          done
-          python3 ci/netty_host_candidate.py verify --evidence "$d"
-          git diff --binary -- build.gradle.kts ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
-          test -s "$d/candidate.patch"
-      - name: Retain candidate patch
-        uses: actions/upload-artifact@v4
-        with:
-          name: c06-r5-generated-netty-candidate
-          path: ${{ runner.temp }}/c06-r5/candidate.patch
-          if-no-files-found: error
-          retention-days: 14
+          mkdir -p "$RUNNER_TEMP/c06-r5"
+          PYTHONPATH=ci python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from gradle_dependency_scope import inventory
+          from netty_host_candidate import compare, self_test
+          import shutil
+          self_test()
+          baseline = Path(".c06-netty-baseline")
+          before = inventory(baseline)
+          shutil.rmtree(baseline)
+          result = compare(before, inventory(Path(".")))
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r5"
+          (d / "comparison.json").write_text(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          if result["expected_changes"] != 880 or result["actual_changes"] != 880 or result["violations"]:
+              raise SystemExit("Unexpected committed Netty lock changes")
+          PY
       - name: Acquire unchanged locked Robolectric runtime with strict retry
         run: bash ci/c06-acquire-contract-runtime.sh "$RUNNER_TEMP/c06-r5"
       - name: Test record-work contracts and compile default APKs
@@ -100,6 +88,8 @@ jobs:
         run: bash ci/u08-prepare-connected-dependencies.sh
       - name: Verify opt-in amendment contract
         run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Verify committed lockfiles remain unchanged
+        run: git diff --exit-code -- ':(glob)**/gradle.lockfile'
       - name: Retain classification and regression evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -107,7 +97,6 @@ jobs:
           name: c06-r5-scope-and-test-evidence
           path: |
             ${{ runner.temp }}/c06-r5/*.json
-            ${{ runner.temp }}/c06-r5/resolve-*.log
             ${{ runner.temp }}/c06-r5/robolectric-*.log
             collect_app/build/test-results
           if-no-files-found: error

@@ -5,7 +5,7 @@ on:
     branches: [development, feature/post-u08-code-consolidation]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [development]
+    branches: [development, feature/c06-r5-netty-qualification-recovery]
   workflow_dispatch:
   schedule:
     - cron: '37 4 * * 1'

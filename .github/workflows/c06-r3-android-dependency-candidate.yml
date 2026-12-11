@@ -29,12 +29,29 @@ jobs:
           ref: a832f66ee5562cfa121601a4a777f001215d4482
           path: .c06-baseline
           persist-credentials: false
-      - name: Verify committed dependency scope against original locks
+      - name: Check out qualified Bouncy Castle graph
+        uses: actions/checkout@v4
+        with:
+          ref: 2b5fedd9bcf3f99708993e24360c88d0ab38849a
+          path: .c06-bc-qualified
+          persist-credentials: false
+      - name: Verify qualified Bouncy Castle scope against original locks
         run: |
           set -euo pipefail
           python3 ci/gradle_dependency_scope.py --self-test --root .c06-baseline --output "$RUNNER_TEMP/c06-r3/baseline.json"
           rm -rf .c06-baseline
-          python3 ci/gradle_dependency_scope.py --baseline "$RUNNER_TEMP/c06-r3/baseline.json" --output "$RUNNER_TEMP/c06-r3/candidate.json"
+          python3 ci/gradle_dependency_scope.py --root .c06-bc-qualified --baseline "$RUNNER_TEMP/c06-r3/baseline.json" --output "$RUNNER_TEMP/c06-r3/candidate.json"
+          rm -rf .c06-bc-qualified
+      - name: Verify current locks against qualified Bouncy Castle graph
+        uses: actions/checkout@v4
+        with:
+          ref: 2b5fedd9bcf3f99708993e24360c88d0ab38849a
+          path: .c06-netty-baseline
+          persist-credentials: false
+      - name: Verify exact Netty-only delta
+        run: |
+          python3 ci/netty_host_candidate.py integrated --baseline-root .c06-netty-baseline --evidence "$RUNNER_TEMP/c06-r3"
+          rm -rf .c06-netty-baseline
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

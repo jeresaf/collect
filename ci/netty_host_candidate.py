@@ -92,12 +92,29 @@ def self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["prepare", "verify"])
+    parser.add_argument("mode", choices=["prepare", "verify", "integrated"])
     parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--baseline-root", type=Path)
     args = parser.parse_args()
     self_test()
     d = args.evidence
     d.mkdir(parents=True, exist_ok=True)
+    if args.mode == "integrated":
+        if args.baseline_root is None or not args.baseline_root.is_dir():
+            parser.error("--baseline-root must identify the pinned pre-Netty checkout")
+        before = inventory(args.baseline_root)
+        # The nested baseline checkout must not enter the current inventory.
+        prefix = args.baseline_root.relative_to(Path(".")).as_posix() + "/"
+        after = {k: v for k, v in inventory(Path(".")).items() if not k[0].startswith(prefix)}
+        result = compare(before, after)
+        (d / "comparison.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2))
+        if not result["expected_changes"] or result["violations"]:
+            raise SystemExit("Incomplete or out-of-scope integrated Netty upgrade")
+        original = (args.baseline_root / "build.gradle.kts").read_text()
+        if original.count(ANCHOR) != 1 or Path("build.gradle.kts").read_text() != original.replace(ANCHOR, ANCHOR + OVERRIDE):
+            raise SystemExit("Unexpected integrated Gradle build configuration")
+        return
     if args.mode == "prepare":
         before = inventory(Path("."))
         selected = {k for k, v in before.items() if target(k, v)}

@@ -86,6 +86,38 @@ jobs:
               }
 
           '''
+          candidate += '''    // Resolve only configurations whose existing locks contain the affected family.
+              tasks.register("resolveC06R3Locks") {
+                  doLast {
+                      val lock = project.file("gradle.lockfile")
+                      if (lock.isFile) {
+                          val targetConfigs = lock.readLines()
+                              .filter { line ->
+                                  line.startsWith("org.bouncycastle:") &&
+                                      line.substringBefore("=").substringAfterLast(":") in setOf("1.79", "1.81") &&
+                                      line.substringBefore("=").substringAfter(":").substringBefore(":") in
+                                          setOf("bcprov-jdk18on", "bcpkix-jdk18on", "bcutil-jdk18on")
+                              }
+                              .flatMap { it.substringAfter("=").split(",") }
+                              .filter {
+                                  val n = it.lowercase(java.util.Locale.ROOT)
+                                  n.startsWith("unified-test-platform-") || n == "androidlinttool" ||
+                                      n.contains("unittest") || n in setOf("testcompileclasspath", "testruntimeclasspath")
+                              }.distinct().sorted()
+                          targetConfigs.forEach { configName ->
+                              val config = configurations.getByName(configName)
+                              check(config.isCanBeResolved) { "Non-resolvable configuration: $configName" }
+                              val unresolved = config.incoming.resolutionResult.allDependencies
+                                  .filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
+                              check(unresolved.isEmpty()) {
+                                  unresolved.joinToString("; ") { it.failure.message ?: it.requested.toString() }
+                              }
+                          }
+                      }
+                  }
+              }
+
+          '''
           p.write_text(s.replace(anchor, anchor + candidate))
           PY
           python3 - <<'PY'
@@ -103,7 +135,7 @@ jobs:
           for attempt in 1 2 3; do
             log="$RUNNER_TEMP/c06-r3/resolve-$attempt.log"
             status=0
-            ./gradlew resolveAndLockAll --update-locks org.bouncycastle:bcprov-jdk18on,org.bouncycastle:bcpkix-jdk18on,org.bouncycastle:bcutil-jdk18on --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
+            ./gradlew resolveC06R3Locks --update-locks org.bouncycastle:bcprov-jdk18on,org.bouncycastle:bcpkix-jdk18on,org.bouncycastle:bcutil-jdk18on --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
             if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
               break
             fi

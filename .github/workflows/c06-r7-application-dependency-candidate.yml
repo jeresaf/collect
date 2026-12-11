@@ -102,6 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          python3 ci/verify_jackson_apk_notices.py --inventory-only | tee "$RUNNER_TEMP/c06-r7/jackson-notice-inventory.json"
           ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
       - name: Verify both original Jackson license notices in debug APK
         run: python3 ci/verify_jackson_apk_notices.py debug

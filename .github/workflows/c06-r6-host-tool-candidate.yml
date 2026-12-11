@@ -92,6 +92,26 @@ jobs:
           retention-days: 14
       - name: Acquire unchanged locked Robolectric runtime with strict retry
         run: bash ci/c06-acquire-contract-runtime.sh "$RUNNER_TEMP/c06-r6"
+      - name: Generate reviewable Kotlin formatting candidate
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r6"
+          status=0
+          ./gradlew :collect_app:ktlintFormat --continue --no-daemon --stacktrace > "$d/ktlint-format.log" 2>&1 || status=$?
+          git diff --binary -- collect_app/src > "$d/kotlin-format.patch"
+          git diff --name-only -- collect_app/src > "$d/kotlin-format-files.txt"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r6"
+          paths = (d / "kotlin-format-files.txt").read_text().splitlines()
+          assert paths and all(p.startswith("collect_app/src/") and p.endswith(".kt") for p in paths), paths
+          print(f"Formatter modified {len(paths)} Kotlin source files")
+          PY
+          if [ "$status" != 0 ]; then
+            tail -n 100 "$d/ktlint-format.log"
+            exit "$status"
+          fi
       - name: Test record-work contracts and compile default APKs
         run: |
           set -euo pipefail
@@ -103,6 +123,17 @@ jobs:
         run: ./gradlew :collect_app:checkstyle :collect_app:ktlintCheck --continue --no-daemon --stacktrace
       - name: Verify opt-in amendment contract
         run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Retain reviewable Kotlin formatting patch
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r6-kotlin-formatting-candidate
+          path: |
+            ${{ runner.temp }}/c06-r6/kotlin-format.patch
+            ${{ runner.temp }}/c06-r6/kotlin-format-files.txt
+            ${{ runner.temp }}/c06-r6/ktlint-format.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: Retain classification and regression evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -113,5 +144,6 @@ jobs:
             ${{ runner.temp }}/c06-r6/resolve-*.log
             ${{ runner.temp }}/c06-r6/robolectric-*.log
             collect_app/build/test-results
+            collect_app/build/reports/ktlint
           if-no-files-found: error
           retention-days: 14

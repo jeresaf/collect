@@ -377,8 +377,8 @@ internal class ProtectedCommittedDraftStore(
         require(nodes.size <= MAX_FILES + 4)
         for (node in nodes) {
             require(!java.nio.file.Files.isSymbolicLink(node.toPath()) &&
-                (node in expectedDirs && node.isDirectory ||
-                    node.parentFile == leafDir && node.isFile && ALLOWED.matches(node.name)))
+                ((node in expectedDirs && node.isDirectory) ||
+                    (node.parentFile == leafDir && node.isFile && ALLOWED.matches(node.name))))
         }
         check(candidate.deleteRecursively()) { "Unable to remove abandoned generation" }
     }

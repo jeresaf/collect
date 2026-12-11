@@ -344,10 +344,10 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
         val mayStage = prepared.nativeStaging?.targetJavaRosaInitialized == true &&
             !prepared.sourceInstanceId.isNullOrBlank() &&
             plan.candidates.size <= MAX_VISIBLE_REVIEW_FIELDS &&
-            (prepared.type == RecordWorkType.AMENDMENT &&
-                prepared.nativeStaging?.historicalJavaRosaInitialized == true ||
-                prepared.type == RecordWorkType.FOLLOW_UP &&
-                !prepared.visitKey.isNullOrBlank())
+            ((prepared.type == RecordWorkType.AMENDMENT &&
+                prepared.nativeStaging?.historicalJavaRosaInitialized == true) ||
+                (prepared.type == RecordWorkType.FOLLOW_UP &&
+                !prepared.visitKey.isNullOrBlank()))
         val stageButton = Button(this).apply {
             isAllCaps = false
             setText(R.string.mapping_quarantine_stage)

@@ -11,7 +11,6 @@ import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
 import android.util.Base64
 
-/** Server-owned records, never local ODK draft/instance identities. */
 /**
  * A point-in-time hint from the backend. UNKNOWN is intentionally not treated
  * as CURRENT; older server releases have no revision-admission field.
@@ -20,6 +19,7 @@ import android.util.Base64
  */
 enum class RemoteAmendmentRevision { CURRENT, SUPERSEDED, UNKNOWN }
 
+/** Server-owned records, never local ODK draft/instance identities. */
 data class RemoteRecord(
     val submissionId: String,
     val instanceId: String,

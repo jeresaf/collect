@@ -66,7 +66,7 @@ internal class ProtectedNativeRepeatImageProbe(
         packageBuilder: ProtectedNativePackageBuilder? = null
     ): ProtectedCombinedRepeatEvidence {
         require(!requireComplete || allowMixedDirect)
-        require(packageBuilder == null || requireComplete && onSerialized != null)
+        require(packageBuilder == null || (requireComplete && onSerialized != null))
         require(ProtectedReentryWork.eligible(binding))
         val authorized = RecordWorkPreparationClient(settings)
             .authorizePrivateTextForm(projectId, binding)

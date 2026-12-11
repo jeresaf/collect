@@ -103,6 +103,8 @@ jobs:
           set -euo pipefail
           ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
           ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Verify both original Jackson license notices in debug APK
+        run: python3 ci/verify_jackson_apk_notices.py debug
       - name: Resolve actual UTP host artifacts and build all protected variants
         run: bash ci/u08-prepare-connected-dependencies.sh
       - name: Exercise upgraded Checkstyle and ktlint on application sources
@@ -111,6 +113,8 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew :collect_app:assembleRelease :collect_app:assembleOdkCollectRelease :collect_app:assembleSelfSignedRelease --no-daemon --stacktrace
+      - name: Verify both original Jackson license notices in minified release APKs
+        run: python3 ci/verify_jackson_apk_notices.py release odkCollectRelease selfSignedRelease
       - name: Verify opt-in amendment contract
         run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
       - name: Retain classification and regression evidence

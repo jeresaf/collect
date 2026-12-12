@@ -23,9 +23,44 @@ def permitted(config, kind):
 
 ANCHOR = "allprojects {\n"
 
-def expected_changes(before):
+# Reviewed Gradle resolution evidence: run 48995546344, artifact 16624869107.
+# Model only the observed Guava transitive transitions, in the same selected
+# host configuration. Never force these dependencies or relax application locks.
+GUAVA_TRANSITIVE = {
+    "com.google.errorprone:error_prone_annotations": ({"2.23.0", "2.28.0", "2.30.0", "2.47.0"}, "2.50.0"),
+    "com.google.guava:failureaccess": ({"1.0.1", "1.0.2"}, "1.0.3"),
+    "com.google.j2objc:j2objc-annotations": ({"2.8", "3.0.0"}, "3.1"),
+    "org.checkerframework:checker-qual": ({"3.33.0", "3.43.0"}, None),
+    "org.jspecify:jspecify": ({None, "1.0.0"}, "1.0.1"),
+}
+JSR305_REMOVAL_SCOPES = {
+    "androidLintTool", "unified-test-platform-android-device-provider-ddmlib",
+    "unified-test-platform-android-test-plugin",
+    "unified-test-platform-android-test-plugin-host-additional-test-output",
+    "unified-test-platform-android-test-plugin-host-apk-installer",
+    "unified-test-platform-android-test-plugin-host-coverage",
+    "unified-test-platform-android-test-plugin-host-device-info",
+    "unified-test-platform-android-test-plugin-host-logcat",
+    "unified-test-platform-android-test-plugin-result-listener-gradle",
+}
+
+def direct_changes(before):
     return {key: RULES[key[1]][1] for key, version in before.items()
             if key[1] in RULES and version in RULES[key[1]][0] and permitted(key[2], RULES[key[1]][2])}
+
+def expected_changes(before):
+    result = direct_changes(before)
+    for file, coordinate, config in list(result):
+        if coordinate != "com.google.guava:guava":
+            continue
+        for dep, (old_versions, target) in GUAVA_TRANSITIVE.items():
+            key = (file, dep, config)
+            if before.get(key) in old_versions:
+                result[key] = target
+        key = (file, "com.google.code.findbugs:jsr305", config)
+        if config in JSR305_REMOVAL_SCOPES and before.get(key) == "3.0.2":
+            result[key] = None
+    return result
 
 def compare(before, after):
     expected = expected_changes(before)
@@ -41,8 +76,11 @@ def self_test():
     unit = (*g[:2], "debugUnitTestRuntimeClasspath")
     log = ("a/gradle.lockfile", "ch.qos.logback:logback-core", "ktlint")
     old = {g: "33.6.0-jre", app: "31.1-android", unit: "33.4.8-jre", log: "1.3.16"}
-    good = {**old, g: "33.7.2-jre", log: "1.5.34"}
-    assert compare(old, good) == {"expected_changes": 2, "actual_changes": 2, "violations": []}
+    jspec = ("a/gradle.lockfile", "org.jspecify:jspecify", "checkstyle")
+    good = {**old, g: "33.7.2-jre", log: "1.5.34", jspec: "1.0.1"}
+    assert compare(old, good) == {"expected_changes": 3, "actual_changes": 3, "violations": []}
+    assert compare(old, {k: v for k, v in good.items() if k != jspec})["violations"]
+    assert compare(old, {**good, (*jspec[:2], "releaseRuntimeClasspath"): "1.0.1"})["violations"]
     assert compare(old, old)["violations"]
     assert compare(old, {**good, app: "33.7.2-android"})["violations"]
     assert compare(old, {**good, unit: "33.7.2-jre"})["violations"]
@@ -125,7 +163,7 @@ def main():
         return
     if args.mode == "prepare":
         before = inventory(Path("."))
-        selected = expected_changes(before)
+        selected = direct_changes(before)
         if not selected or {k[1] for k in selected} != set(RULES):
             raise SystemExit("Incomplete host-tool baseline")
         (d / "baseline.json").write_text(json.dumps([[*k, v] for k, v in sorted(before.items())]))

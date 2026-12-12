@@ -47,14 +47,16 @@ jobs:
           p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
           PY
       - name: Restore compatible locked dependency cache
+        id: candidate-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             ~/.gradle/caches/modules-2
             !~/.gradle/caches/modules-2/**/*.lock
             !~/.gradle/caches/modules-2/**/gc.properties
-          key: u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-c06-r6a-${{ github.run_id }}
+          key: c06-r6a-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ hashFiles('ci/host_dependency_candidate.py') }}-${{ github.run_id }}
           restore-keys: |
+            c06-r6a-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ hashFiles('ci/host_dependency_candidate.py') }}-
             u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
             u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
       - name: Prepare scoped host-tool candidate
@@ -92,7 +94,9 @@ jobs:
             if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
               break
             fi
-            if [ "$attempt" = 3 ] || ! grep -Eqi 'HTTP Status: 429|status code:? 429|Too Many Requests' "$log"; then
+            # The resolver may report only unresolved coordinates when a repository
+            # fails. Retry a bounded number of times; never accept incomplete locks.
+            if [ "$attempt" = 3 ] || ! grep -Eqi 'HTTP Status: 429|status code:? 429|Too Many Requests|C06-R6A unresolved dependencies|Could not resolve|timed out|status code:? 50[234]' "$log"; then
               exit 1
             fi
             git restore -- ':(glob)**/gradle.lockfile'
@@ -126,6 +130,14 @@ jobs:
           ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
       - name: Verify opt-in amendment contract
         run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Save candidate dependency cache after regression
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: ${{ steps.candidate-cache.outputs.cache-primary-key }}
       - name: Install separate Checkstyle JVM
         uses: actions/setup-java@v4
         with:

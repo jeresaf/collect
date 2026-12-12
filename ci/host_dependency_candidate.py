@@ -70,8 +70,14 @@ RESOLVER = """    tasks.register("resolveC06R6AHostLocks") {
                     check(config.isCanBeResolved) { "Non-resolvable configuration: $configName" }
                     val unresolved = config.incoming.resolutionResult.allDependencies
                         .filterIsInstance<org.gradle.api.artifacts.result.UnresolvedDependencyResult>()
-                    check(unresolved.isEmpty()) {
-                        unresolved.joinToString("; ") { it.failure.message ?: it.requested.toString() }
+                    if (unresolved.isNotEmpty()) {
+                        unresolved.forEach { dependency ->
+                            logger.error("Unresolved dependency in " + project.path + ":" +
+                                configName + ": " + dependency.requested.displayName,
+                                dependency.failure)
+                        }
+                        throw GradleException("C06-R6A unresolved dependencies in " +
+                            project.path + ":" + configName, unresolved.first().failure)
                     }
                 }
             }

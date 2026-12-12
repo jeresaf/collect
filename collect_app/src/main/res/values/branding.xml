@@ -140,7 +140,7 @@
     <string name="private_conflict_unavailable">Recovery details unavailable. Verify the active project and original enumerator account.</string>
     <string name="private_review_server_records">Review server records (manual recovery)</string>
     <string name="private_field_type_label">%1$s (%2$s)</string>
-    <string name="private_typed_review_loading">Authorizing mapping review...</string>
+    <string name="private_typed_review_loading">Authorizing mapping review…</string>
     <string name="private_typed_review_confirm">Review decisions and confirm</string>
     <string name="private_typed_review_notice">This review only records operator decisions. It does not copy historical answers, finalize or submit data.</string>
     <string name="private_typed_review_finding">%1$s · %2$s\n%3$s: %4$s</string>

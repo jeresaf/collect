@@ -71,7 +71,6 @@
     <string name="private_text_editor_save">Save protected draft</string>
     <string name="private_text_editor_saving">Validating target form and encrypting saved answers…</string>
     <string name="private_text_editor_saved">Protected draft saved and verified. It cannot be finalized or sent from this screen.</string>
-    <string name="private_text_editor_save_failed">Save blocked. The work, account or questionnaire may have changed, or validation failed. No new answers were saved.</string>
     <string name="private_text_editor_denied">This form is not eligible for the protected scalar editor or its authorization cannot be verified. Choices, repeats, media, calculations and unsupported field types require native ODK widgets.</string>
     <string name="private_text_editor_ready">Target version %1$s. %2$s. This is a protected draft, not an ODK submission.</string>
     <string name="private_text_editor_recovered">Encrypted saved answers were recovered</string>

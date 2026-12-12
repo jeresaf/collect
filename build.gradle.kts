@@ -26,6 +26,35 @@ buildscript {
 }
 
 allprojects {
+    // C06-R6B1: scoped logging and Guava host-tool alignment.
+    configurations.configureEach {
+        val hostConfig = name.lowercase(java.util.Locale.ROOT)
+        resolutionStrategy.eachDependency {
+            when {
+                hostConfig == "ktlint" &&
+                    requested.group == "ch.qos.logback" && requested.name == "logback-classic" -> {
+                    useVersion("1.5.34")
+                    because("C06-R6B1 host-tool security candidate")
+                }
+                hostConfig == "ktlint" &&
+                    requested.group == "ch.qos.logback" && requested.name == "logback-core" -> {
+                    useVersion("1.5.34")
+                    because("C06-R6B1 host-tool security candidate")
+                }
+                (hostConfig in setOf("androidlinttool", "checkstyle") || hostConfig.startsWith("unified-test-platform-") || hostConfig.startsWith("_agp_internal_") || hostConfig.startsWith("ksp")) &&
+                    requested.group == "com.google.guava" && requested.name == "guava" -> {
+                    useVersion("33.7.2-jre")
+                    because("C06-R6B1 host-tool security candidate")
+                }
+                hostConfig == "ktlint" &&
+                    requested.group == "org.slf4j" && requested.name == "slf4j-api" -> {
+                    useVersion("2.0.18")
+                    because("C06-R6B1 host-tool security candidate")
+                }
+            }
+        }
+    }
+
     // C06-R6A: narrowly scoped host-tool security alignment.
     configurations.configureEach {
         val hostConfig = name

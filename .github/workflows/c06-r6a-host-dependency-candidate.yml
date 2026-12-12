@@ -126,8 +126,39 @@ jobs:
           ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
       - name: Verify opt-in amendment contract
         run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
-      - name: Exercise representative host tools
-        run: ./gradlew :collect_app:checkstyle :collect_app:lintDebug --no-daemon --stacktrace
+      - name: Install separate Checkstyle JVM
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exercise Checkstyle on Java 21
+        run: |
+          set -euo pipefail
+          test -x "$JAVA_HOME_21_X64/bin/java"
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cat > "$RUNNER_TEMP/c06-r6a/checkstyle.init.gradle" <<'EOF'
+          import org.gradle.api.plugins.quality.Checkstyle
+          import org.gradle.jvm.toolchain.JavaLanguageVersion
+          import org.gradle.jvm.toolchain.JavaToolchainService
+          allprojects {
+              plugins.withId('checkstyle') {
+                  def toolchains = extensions.getByType(JavaToolchainService)
+                  tasks.withType(Checkstyle).configureEach {
+                      javaLauncher.set(toolchains.launcherFor {
+                          languageVersion.set(JavaLanguageVersion.of(21))
+                      })
+                  }
+              }
+          }
+          EOF
+          ./gradlew -I "$RUNNER_TEMP/c06-r6a/checkstyle.init.gradle" :collect_app:checkstyle --no-daemon --stacktrace
+      - name: Exercise Android Lint on Java 17
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          ./gradlew :collect_app:lintDebug --no-daemon --stacktrace
       - name: Verify candidate lockfiles remain unchanged during tests
         run: |
           git diff --binary -- ':(glob)**/gradle.lockfile' > "$RUNNER_TEMP/c06-r6a/final-locks.patch"

@@ -1,0 +1,209 @@
+name: C06-R6B1 scoped host dependency candidate
+
+on:
+  pull_request:
+    branches: [feature/post-u08-code-consolidation]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c06-r6b1-host-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install locked project SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Select same repository as qualified connected runs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
+      - name: Restore compatible locked dependency cache
+        id: candidate-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: c06-r6b1-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ hashFiles('ci/shared_host_candidate.py') }}-${{ github.run_id }}
+          restore-keys: |
+            c06-r6b1-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ hashFiles('ci/shared_host_candidate.py') }}-
+            u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Prepare scoped host-tool candidate
+        run: |
+          git restore -- build.gradle.kts
+          python3 ci/shared_host_candidate.py prepare --evidence "$RUNNER_TEMP/c06-r6b1"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
+      - name: Resolve candidate locks using Gradle
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r6b1"
+          export C06_R6B1_SELECTION="$d/selection.txt"
+          cp build.gradle.kts "$d/resolver-build.gradle.kts"
+          for attempt in 1 2 3; do
+            case "$attempt" in
+              1) endpoint=https://repo.maven.apache.org/maven2/ ;;
+              2) endpoint=https://repo1.maven.org/maven2/ ;;
+              3) endpoint=https://maven-central.storage-download.googleapis.com/maven2/ ;;
+            esac
+            python3 - "$d/resolver-build.gradle.kts" "$endpoint" <<'PY'
+          import sys
+          from pathlib import Path
+          source = Path(sys.argv[1]).read_text()
+          assert source.count("https://repo.maven.apache.org/maven2/") == 2
+          Path("build.gradle.kts").write_text(source.replace("https://repo.maven.apache.org/maven2/", sys.argv[2]))
+          PY
+            log="$d/resolve-$attempt.log"
+            status=0
+            ./gradlew resolveC06R6B1HostLocks --update-locks "$(cat "$d/coordinates.txt")" --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
+            if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
+              break
+            fi
+            # The resolver may report only unresolved coordinates when a repository
+            # fails. Retry a bounded number of times; never accept incomplete locks.
+            if [ "$attempt" = 3 ] || ! grep -Eqi 'HTTP Status: 429|status code:? 429|Too Many Requests|C06-R6B1 unresolved dependencies|Could not resolve|timed out|status code:? 50[234]' "$log"; then
+              exit 1
+            fi
+            git restore -- ':(glob)**/gradle.lockfile'
+            sleep "$((attempt * 30))"
+          done
+          python3 ci/shared_host_candidate.py verify --evidence "$d"
+          git diff --binary -- build.gradle.kts ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
+          test -s "$d/candidate.patch"
+          # Use the same Central endpoint that resolved the candidate during subsequent tests.
+          python3 - "$endpoint" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("' + sys.argv[1] + '") }'))
+          PY
+          git diff --binary -- ':(glob)**/gradle.lockfile' > "$d/qualified-locks.patch"
+      - name: Retain generated patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r6b1-generated-host-candidate
+          path: ${{ runner.temp }}/c06-r6b1/candidate.patch
+          if-no-files-found: error
+          retention-days: 14
+      - name: Test record-work contracts and compile default APKs
+        run: |
+          set -euo pipefail
+          bash ci/u08-contract-dependency-preflight.sh
+          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Verify opt-in amendment contract
+        run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Save candidate dependency cache after regression
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: ${{ steps.candidate-cache.outputs.cache-primary-key }}
+      - name: Install separate Checkstyle JVM
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exercise Checkstyle on Java 21
+        run: |
+          set -euo pipefail
+          test -x "$JAVA_HOME_21_X64/bin/java"
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cat > "$RUNNER_TEMP/c06-r6b1/checkstyle.init.gradle" <<'EOF'
+          import org.gradle.api.plugins.quality.Checkstyle
+          import org.gradle.jvm.toolchain.JavaLanguageVersion
+          import org.gradle.jvm.toolchain.JavaToolchainService
+          allprojects {
+              plugins.withId('checkstyle') {
+                  def toolchains = extensions.getByType(JavaToolchainService)
+                  tasks.withType(Checkstyle).configureEach {
+                      javaLauncher.set(toolchains.launcherFor {
+                          languageVersion.set(JavaLanguageVersion.of(21))
+                      })
+                  }
+              }
+          }
+          EOF
+          ./gradlew -I "$RUNNER_TEMP/c06-r6b1/checkstyle.init.gradle" :collect_app:checkstyle --no-daemon --stacktrace
+      - name: Exercise Android Lint on Java 17
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          ./gradlew :collect_app:lintDebug --no-daemon --stacktrace
+      - name: Exercise Ktlint engine on a clean Kotlin fixture
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cat > "$RUNNER_TEMP/c06-r6b1/ktlint-smoke.init.gradle" <<'EOF'
+          gradle.projectsEvaluated {
+              def p = gradle.rootProject.project(':collect_app')
+              p.tasks.register('c06R6B1KtlintSmoke', JavaExec) {
+                  classpath = p.configurations.getByName('ktlint')
+                  mainClass.set('com.pinterest.ktlint.Main')
+                  args System.getenv('C06_R6B1_KTLINT_FIXTURE')
+              }
+          }
+          EOF
+          printf 'package qualification\n\nfun example(): Int = 1\n' > "$RUNNER_TEMP/c06-r6b1/Fixture.kt"
+          export C06_R6B1_KTLINT_FIXTURE="$RUNNER_TEMP/c06-r6b1/Fixture.kt"
+          ./gradlew -I "$RUNNER_TEMP/c06-r6b1/ktlint-smoke.init.gradle" :collect_app:c06R6B1KtlintSmoke --no-daemon --stacktrace
+      - name: Verify candidate lockfiles remain unchanged during tests
+        run: |
+          git diff --binary -- ':(glob)**/gradle.lockfile' > "$RUNNER_TEMP/c06-r6b1/final-locks.patch"
+          cmp "$RUNNER_TEMP/c06-r6b1/qualified-locks.patch" "$RUNNER_TEMP/c06-r6b1/final-locks.patch"
+      - name: Retain classification and regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r6b1-scope-and-test-evidence
+          path: |
+            ${{ runner.temp }}/c06-r6b1/*.json
+            ${{ runner.temp }}/c06-r6b1/resolve-*.log
+            collect_app/build/test-results
+            collect_app/build/reports/lint-results-debug.*
+            collect_app/build/reports/checkstyle/
+          if-no-files-found: error
+          retention-days: 14

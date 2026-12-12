@@ -172,24 +172,14 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           ./gradlew :collect_app:lintDebug --no-daemon --stacktrace
-      - name: Exercise Ktlint engine on a clean Kotlin fixture
+      - name: Exercise native Ktlint Gradle integration
         run: |
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          cat > "$RUNNER_TEMP/c06-r6b1/ktlint-smoke.init.gradle" <<'EOF'
-          gradle.projectsEvaluated {
-              def p = gradle.rootProject.project(':collect_app')
-              p.tasks.register('c06R6B1KtlintSmoke', JavaExec) {
-                  classpath = p.configurations.getByName('ktlint')
-                  mainClass.set('com.pinterest.ktlint.Main')
-                  args System.getenv('C06_R6B1_KTLINT_FIXTURE')
-              }
-          }
-          EOF
-          printf 'package qualification\n\nfun example(): Int = 1\n' > "$RUNNER_TEMP/c06-r6b1/Fixture.kt"
-          export C06_R6B1_KTLINT_FIXTURE="$RUNNER_TEMP/c06-r6b1/Fixture.kt"
-          ./gradlew -I "$RUNNER_TEMP/c06-r6b1/ktlint-smoke.init.gradle" :collect_app:c06R6B1KtlintSmoke --no-daemon --stacktrace
+          # The project uses the Ktlint Gradle worker, not a standalone CLI.
+          # Exercise the existing check on a real module without suppressions.
+          ./gradlew :shared:ktlintCheck --no-daemon --stacktrace --rerun-tasks
       - name: Verify candidate lockfiles remain unchanged during tests
         run: |
           git diff --binary -- ':(glob)**/gradle.lockfile' > "$RUNNER_TEMP/c06-r6b1/final-locks.patch"
@@ -205,5 +195,6 @@ jobs:
             collect_app/build/test-results
             collect_app/build/reports/lint-results-debug.*
             collect_app/build/reports/checkstyle/
+            shared/build/reports/ktlint/
           if-no-files-found: error
           retention-days: 14

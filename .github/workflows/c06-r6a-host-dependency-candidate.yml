@@ -172,5 +172,7 @@ jobs:
             ${{ runner.temp }}/c06-r6a/*.json
             ${{ runner.temp }}/c06-r6a/resolve-*.log
             collect_app/build/test-results
+            collect_app/build/reports/lint-results-debug.*
+            collect_app/build/reports/checkstyle/
           if-no-files-found: error
           retention-days: 14

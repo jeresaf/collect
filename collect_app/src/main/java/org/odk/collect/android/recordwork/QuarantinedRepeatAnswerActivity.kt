@@ -76,7 +76,7 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
         )
         root.addView(save)
         recoveryButton = Button(this).apply {
-            text = "Review server records (manual recovery)"
+            setText(R.string.private_review_server_records)
             visibility = View.GONE
             isEnabled = false
             setOnClickListener { reviewConflict() }
@@ -197,7 +197,7 @@ class QuarantinedRepeatAnswerActivity : LocalizedActivity() {
         )
         readback.authorized.fields.forEach { field ->
             fieldsContainer.addView(TextView(this).apply {
-                text = field.path + " (" + field.type.name.lowercase() + ")"
+                text = getString(R.string.private_field_type_label, field.path, field.type.name.lowercase())
                 setPadding(0, 18, 0, 6)
             })
             val input = EditText(this).apply {

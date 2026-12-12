@@ -102,7 +102,7 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
         content.addView(approvedImportButton)
         content.addView(saveButton)
         recoveryButton = Button(this).apply {
-            text = "Review server records (manual recovery)"
+            setText(R.string.private_review_server_records)
             isEnabled = false
             visibility = View.GONE
             setOnClickListener { reviewConflict() }
@@ -212,7 +212,7 @@ class QuarantinedTextDraftActivity : LocalizedActivity() {
         })
         result.fields.forEach { field ->
             formRows.addView(TextView(this).apply {
-                text = field.path + " (" + field.type.name.lowercase() + ")"
+                text = getString(R.string.private_field_type_label, field.path, field.type.name.lowercase())
                 contentDescription = field.path + ", " + field.type.name.lowercase()
                 setPadding(0, 22, 0, 5)
             })

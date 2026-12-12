@@ -8,6 +8,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.odk.collect.android.R
 import org.odk.collect.android.injection.DaggerUtils
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
@@ -35,7 +36,7 @@ class QuarantinedConflictReviewActivity : LocalizedActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        title = "Review quarantined work"
+        title = getString(R.string.private_conflict_title)
         settings = DaggerUtils.getComponent(this).settingsProvider()
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -44,7 +45,7 @@ class QuarantinedConflictReviewActivity : LocalizedActivity() {
         status = TextView(this).apply { textSize = 17f }
         metadata = TextView(this).apply { textSize = 14f }
         browse = Button(this).apply {
-            text = "Review current server records"
+            setText(R.string.private_conflict_browse)
             isEnabled = false
             visibility = View.GONE
             setOnClickListener { browseCurrentServerRecords() }
@@ -53,9 +54,7 @@ class QuarantinedConflictReviewActivity : LocalizedActivity() {
         layout.addView(metadata)
         layout.addView(browse)
         layout.addView(TextView(this).apply {
-            text = "This screen never opens saved answers or copies a draft. " +
-                "A fresh record and new work item require separate server authorization " +
-                "and explicit operator review. The old instance remains quarantined."
+            setText(R.string.private_conflict_notice)
         })
         setContentView(layout)
     }
@@ -90,15 +89,12 @@ class QuarantinedConflictReviewActivity : LocalizedActivity() {
             QuarantinedConflictReview.describe(binding)
         }.getOrNull() ?: return
         scopedBinding = binding
-        status.text = "Work requires a manual server review. " +
-            "Only local work identifiers are shown; no answers or media are opened."
-        metadata.text = "Work ID: ${review.workId}\n" +
-            "Original record ID: ${review.sourceSubmissionId}\n" +
-            "Workflow: ${review.workType.name}\n" +
-            "Selected target version: ${review.targetVersion}\n" +
-            "Reserved local instance ID: ${review.reservedInstanceId}\n" +
-            "Existing successfully saved encrypted answers, if any, remain " +
-            "in this account's private draft storage."
+        status.setText(R.string.private_conflict_status)
+        metadata.text = getString(
+            R.string.private_conflict_metadata,
+            review.workId, review.sourceSubmissionId, review.workType.name,
+            review.targetVersion, review.reservedInstanceId
+        )
         browse.visibility = View.VISIBLE
         browse.isEnabled = true
     }
@@ -118,8 +114,7 @@ class QuarantinedConflictReviewActivity : LocalizedActivity() {
         browse.isEnabled = false
         browse.visibility = View.GONE
         metadata.text = ""
-        status.text = "Recovery details unavailable. Verify the active project " +
-            "and original enumerator account."
+        status.setText(R.string.private_conflict_unavailable)
     }
 
     override fun onStop() {

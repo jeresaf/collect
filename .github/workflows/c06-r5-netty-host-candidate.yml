@@ -43,10 +43,18 @@ jobs:
           ref: 2b5fedd9bcf3f99708993e24360c88d0ab38849a
           path: .c06-netty-baseline
           persist-credentials: false
+      - name: Check out pinned pre-R6A graph
+        uses: actions/checkout@v4
+        with:
+          ref: f21c49cb90ef912a16386209aea343a1069b209e
+          path: .c06-r6a-baseline
+          persist-credentials: false
       - name: Verify committed Netty upgrade against baseline
         run: |
-          python3 ci/netty_host_candidate.py integrated --baseline-root .c06-netty-baseline --evidence "$RUNNER_TEMP/c06-r5"
+          (cd .c06-r6a-baseline && python3 ci/netty_host_candidate.py integrated --baseline-root ../.c06-netty-baseline --evidence "$RUNNER_TEMP/c06-r5")
           rm -rf .c06-netty-baseline
+          python3 ci/host_dependency_candidate.py integrated --baseline-root .c06-r6a-baseline --evidence "$RUNNER_TEMP/c06-r5/r6a"
+          rm -rf .c06-r6a-baseline
       - name: Select same repository as qualified connected runs
         run: |
           python3 - <<'PY'
@@ -84,6 +92,7 @@ jobs:
           name: c06-r5-scope-and-test-evidence
           path: |
             ${{ runner.temp }}/c06-r5/*.json
+            ${{ runner.temp }}/c06-r5/r6a/*.json
             collect_app/build/test-results
           if-no-files-found: error
           retention-days: 14

@@ -59,10 +59,18 @@ jobs:
             c06-r6a-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-${{ hashFiles('ci/host_dependency_candidate.py') }}-
             u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
             u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
-      - name: Prepare scoped host-tool candidate
+      - name: Check out pinned pre-R6A graph
+        uses: actions/checkout@v4
+        with:
+          ref: f21c49cb90ef912a16386209aea343a1069b209e
+          path: .c06-r6a-baseline
+          persist-credentials: false
+      - name: Verify integrated Apache dependency scope
         run: |
+          set -euo pipefail
           git restore -- build.gradle.kts
-          python3 ci/host_dependency_candidate.py prepare --evidence "$RUNNER_TEMP/c06-r6a"
+          python3 ci/host_dependency_candidate.py integrated --baseline-root .c06-r6a-baseline --evidence "$RUNNER_TEMP/c06-r6a"
+          rm -rf .c06-r6a-baseline
           python3 - <<'PY'
           from pathlib import Path
           p = Path("build.gradle.kts")
@@ -70,58 +78,6 @@ jobs:
           assert s.count("mavenCentral()") == 2
           p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
           PY
-      - name: Resolve candidate locks using Gradle
-        run: |
-          set -euo pipefail
-          d="$RUNNER_TEMP/c06-r6a"
-          cp build.gradle.kts "$d/resolver-build.gradle.kts"
-          for attempt in 1 2 3; do
-            case "$attempt" in
-              1) endpoint=https://repo.maven.apache.org/maven2/ ;;
-              2) endpoint=https://repo1.maven.org/maven2/ ;;
-              3) endpoint=https://maven-central.storage-download.googleapis.com/maven2/ ;;
-            esac
-            python3 - "$d/resolver-build.gradle.kts" "$endpoint" <<'PY'
-          import sys
-          from pathlib import Path
-          source = Path(sys.argv[1]).read_text()
-          assert source.count("https://repo.maven.apache.org/maven2/") == 2
-          Path("build.gradle.kts").write_text(source.replace("https://repo.maven.apache.org/maven2/", sys.argv[2]))
-          PY
-            log="$d/resolve-$attempt.log"
-            status=0
-            ./gradlew resolveC06R6AHostLocks --update-locks "$(cat "$d/coordinates.txt")" --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
-            if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
-              break
-            fi
-            # The resolver may report only unresolved coordinates when a repository
-            # fails. Retry a bounded number of times; never accept incomplete locks.
-            if [ "$attempt" = 3 ] || ! grep -Eqi 'HTTP Status: 429|status code:? 429|Too Many Requests|C06-R6A unresolved dependencies|Could not resolve|timed out|status code:? 50[234]' "$log"; then
-              exit 1
-            fi
-            git restore -- ':(glob)**/gradle.lockfile'
-            sleep "$((attempt * 30))"
-          done
-          python3 ci/host_dependency_candidate.py verify --evidence "$d"
-          git diff --binary -- build.gradle.kts ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
-          test -s "$d/candidate.patch"
-          # Use the same Central endpoint that resolved the candidate during subsequent tests.
-          python3 - "$endpoint" <<'PY'
-          import sys
-          from pathlib import Path
-          p = Path("build.gradle.kts")
-          s = p.read_text()
-          assert s.count("mavenCentral()") == 2
-          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("' + sys.argv[1] + '") }'))
-          PY
-          git diff --binary -- ':(glob)**/gradle.lockfile' > "$d/qualified-locks.patch"
-      - name: Retain generated patch
-        uses: actions/upload-artifact@v4
-        with:
-          name: c06-r6a-generated-host-candidate
-          path: ${{ runner.temp }}/c06-r6a/candidate.patch
-          if-no-files-found: error
-          retention-days: 14
       - name: Test record-work contracts and compile default APKs
         run: |
           set -euo pipefail
@@ -171,10 +127,8 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           ./gradlew :collect_app:lintDebug --no-daemon --stacktrace
-      - name: Verify candidate lockfiles remain unchanged during tests
-        run: |
-          git diff --binary -- ':(glob)**/gradle.lockfile' > "$RUNNER_TEMP/c06-r6a/final-locks.patch"
-          cmp "$RUNNER_TEMP/c06-r6a/qualified-locks.patch" "$RUNNER_TEMP/c06-r6a/final-locks.patch"
+      - name: Verify committed lockfiles remain unchanged during tests
+        run: git diff --exit-code -- ':(glob)**/gradle.lockfile'
       - name: Retain classification and regression evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -182,7 +136,6 @@ jobs:
           name: c06-r6a-scope-and-test-evidence
           path: |
             ${{ runner.temp }}/c06-r6a/*.json
-            ${{ runner.temp }}/c06-r6a/resolve-*.log
             collect_app/build/test-results
             collect_app/build/reports/lint-results-debug.*
             collect_app/build/reports/checkstyle/

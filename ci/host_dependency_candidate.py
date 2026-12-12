@@ -88,8 +88,9 @@ RESOLVER = """    tasks.register("resolveC06R6AHostLocks") {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["prepare", "verify", "self-test"])
+    parser.add_argument("mode", choices=["prepare", "verify", "integrated", "self-test"])
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--baseline-root", type=Path)
     args = parser.parse_args()
     self_test()
     if args.mode == "self-test":
@@ -99,6 +100,21 @@ def main():
     d = args.evidence
     d.mkdir(parents=True, exist_ok=True)
     build = Path("build.gradle.kts")
+    if args.mode == "integrated":
+        if args.baseline_root is None or not args.baseline_root.is_dir():
+            parser.error("--baseline-root must identify the pinned pre-R6A checkout")
+        before = inventory(args.baseline_root)
+        prefix = args.baseline_root.relative_to(Path(".")).as_posix() + "/"
+        after = {k: v for k, v in inventory(Path(".")).items() if not k[0].startswith(prefix)}
+        result = compare(before, after)
+        (d / "comparison.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2))
+        if not result["expected_changes"] or result["violations"]:
+            raise SystemExit("Incomplete or out-of-scope integrated host upgrade")
+        original = (args.baseline_root / "build.gradle.kts").read_text()
+        if original.count(ANCHOR) != 1 or build.read_text() != original.replace(ANCHOR, ANCHOR + override()):
+            raise SystemExit("Unexpected integrated host build configuration")
+        return
     if args.mode == "prepare":
         before = inventory(Path("."))
         selected = expected_changes(before)

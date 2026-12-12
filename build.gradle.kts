@@ -26,6 +26,30 @@ buildscript {
 }
 
 allprojects {
+    // C06-R6A: narrowly scoped host-tool security alignment.
+    configurations.configureEach {
+        val hostConfig = name
+        resolutionStrategy.eachDependency {
+            when {
+                hostConfig in setOf("androidLintTool", "checkstyle", "unified-test-platform-android-test-plugin-result-listener-gradle") &&
+                    requested.group == "org.apache.commons" && requested.name == "commons-lang3" -> {
+                    useVersion("3.18.0")
+                    because("C06-R6A host-tool security candidate")
+                }
+                hostConfig in setOf("androidLintTool", "unified-test-platform-android-test-plugin-result-listener-gradle") &&
+                    requested.group == "org.apache.httpcomponents" && requested.name == "httpclient" -> {
+                    useVersion("4.5.13")
+                    because("C06-R6A host-tool security candidate")
+                }
+                hostConfig in setOf("checkstyle") &&
+                    requested.group == "org.codehaus.plexus" && requested.name == "plexus-utils" -> {
+                    useVersion("3.6.1")
+                    because("C06-R6A host-tool security candidate")
+                }
+            }
+        }
+    }
+
     // C06-R5: candidate alignment for UTP host tools only.
     configurations.configureEach {
         if (name in setOf("unified-test-platform-core",

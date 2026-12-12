@@ -65,12 +65,20 @@ jobs:
           ref: f21c49cb90ef912a16386209aea343a1069b209e
           path: .c06-r6a-baseline
           persist-credentials: false
+      - name: Check out pinned pre-R6B1 graph
+        uses: actions/checkout@v4
+        with:
+          ref: b2b7c70cd8bb64e93174f0fcdc60c93026338b2e
+          path: .c06-r6b1-baseline
+          persist-credentials: false
       - name: Verify integrated Apache dependency scope
         run: |
           set -euo pipefail
           git restore -- build.gradle.kts
-          python3 ci/host_dependency_candidate.py integrated --baseline-root .c06-r6a-baseline --evidence "$RUNNER_TEMP/c06-r6a"
+          (cd .c06-r6b1-baseline && python3 ci/host_dependency_candidate.py integrated --baseline-root ../.c06-r6a-baseline --evidence "$RUNNER_TEMP/c06-r6a")
           rm -rf .c06-r6a-baseline
+          python3 ci/shared_host_candidate.py integrated --baseline-root .c06-r6b1-baseline --evidence "$RUNNER_TEMP/c06-r6a/r6b1"
+          rm -rf .c06-r6b1-baseline
           python3 - <<'PY'
           from pathlib import Path
           p = Path("build.gradle.kts")
@@ -136,6 +144,7 @@ jobs:
           name: c06-r6a-scope-and-test-evidence
           path: |
             ${{ runner.temp }}/c06-r6a/*.json
+            ${{ runner.temp }}/c06-r6a/r6b1/*.json
             collect_app/build/test-results
             collect_app/build/reports/lint-results-debug.*
             collect_app/build/reports/checkstyle/

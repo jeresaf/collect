@@ -89,6 +89,8 @@ jobs:
           git add -N config/c06-r7-targets.tsv
           git diff --binary -- build.gradle.kts gradle/libs.versions.toml config/c06-r7-targets.tsv ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
           test -s "$d/candidate.patch"
+          git diff --binary -- ':(glob)**/gradle.lockfile' > "$d/qualified-locks.patch"
+          test -s "$d/qualified-locks.patch"
       - name: Retain candidate patch
         uses: actions/upload-artifact@v4
         with:
@@ -118,6 +120,48 @@ jobs:
         run: python3 ci/verify_jackson_apk_notices.py release odkCollectRelease selfSignedRelease
       - name: Verify opt-in amendment contract
         run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Verify qualified lockfiles remain unchanged and stage security scan
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r7"
+          git diff --binary -- ':(glob)**/gradle.lockfile' | cmp "$d/qualified-locks.patch" -
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "c06-r7"
+          target = evidence / "scan-input" / "c06-r7-candidate-locks"
+          paths = subprocess.check_output(
+              ["git", "ls-files", "-z", "--", ":(glob)**/gradle.lockfile"]
+          ).decode().split("\0")
+          paths = sorted(p for p in paths if p)
+          if not paths:
+              raise SystemExit("No tracked Gradle lockfiles found")
+          inventory = {}
+          for name in paths:
+              source = Path(name)
+              if not source.is_file() or source.is_symlink() or source.stat().st_size == 0:
+                  raise SystemExit(f"Invalid lockfile: {name}")
+              destination = target / source
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(source, destination)
+              inventory[name] = hashlib.sha256(destination.read_bytes()).hexdigest()
+          (evidence / "candidate-lock-inventory.json").write_text(
+              json.dumps(inventory, indent=2, sort_keys=True) + "\n"
+          )
+          print(f"Staged {len(inventory)} qualified Gradle lockfiles")
+          PY
+      - name: Upload qualified lockfiles for mandatory security scan
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r7-qualified-lockfiles
+          path: ${{ runner.temp }}/c06-r7/scan-input
+          if-no-files-found: error
+          retention-days: 14
       - name: Retain classification and regression evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -132,3 +176,21 @@ jobs:
             collect_app/build/outputs/mapping/**/configuration.txt
           if-no-files-found: error
           retention-days: 14
+
+  candidate-security:
+    name: Generated Gradle candidate vulnerability scan
+    needs: candidate
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@c7c7bcb0773cc4678a674ada03a66cc5c4325476 # v2.6.0
+    with:
+      ref: ${{ github.sha }}
+      download-artifact: c06-r7-qualified-lockfiles
+      scan-args: |
+        -r
+        ./c06-r7-candidate-locks/
+      upload-sarif: false
+      fail-on-vuln: true
+      runs-on: ubuntu-24.04

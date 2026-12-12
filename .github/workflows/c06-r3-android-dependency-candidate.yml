@@ -1,0 +1,117 @@
+name: C06-R3 scoped Android dependency candidate
+
+on:
+  pull_request:
+    branches: [feature/post-u08-code-consolidation]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c06-r3-android-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check out pre-candidate locks for independent comparison
+        uses: actions/checkout@v4
+        with:
+          ref: a832f66ee5562cfa121601a4a777f001215d4482
+          path: .c06-baseline
+          persist-credentials: false
+      - name: Check out qualified Bouncy Castle graph
+        uses: actions/checkout@v4
+        with:
+          ref: 2b5fedd9bcf3f99708993e24360c88d0ab38849a
+          path: .c06-bc-qualified
+          persist-credentials: false
+      - name: Verify qualified Bouncy Castle scope against original locks
+        run: |
+          set -euo pipefail
+          python3 ci/gradle_dependency_scope.py --self-test --root .c06-baseline --output "$RUNNER_TEMP/c06-r3/baseline.json"
+          rm -rf .c06-baseline
+          python3 ci/gradle_dependency_scope.py --root .c06-bc-qualified --baseline "$RUNNER_TEMP/c06-r3/baseline.json" --output "$RUNNER_TEMP/c06-r3/candidate.json"
+          rm -rf .c06-bc-qualified
+      - name: Verify current locks against qualified Bouncy Castle graph
+        uses: actions/checkout@v4
+        with:
+          ref: 2b5fedd9bcf3f99708993e24360c88d0ab38849a
+          path: .c06-netty-baseline
+          persist-credentials: false
+      - name: Check out pinned pre-R6A graph
+        uses: actions/checkout@v4
+        with:
+          ref: f21c49cb90ef912a16386209aea343a1069b209e
+          path: .c06-r6a-baseline
+          persist-credentials: false
+      - name: Verify exact Netty-only delta
+        run: |
+          (cd .c06-r6a-baseline && python3 ci/netty_host_candidate.py integrated --baseline-root ../.c06-netty-baseline --evidence "$RUNNER_TEMP/c06-r3")
+          rm -rf .c06-netty-baseline
+          python3 ci/host_dependency_candidate.py integrated --baseline-root .c06-r6a-baseline --evidence "$RUNNER_TEMP/c06-r3/r6a"
+          rm -rf .c06-r6a-baseline
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install locked project SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Select same repository as qualified connected runs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
+      - name: Restore compatible locked dependency cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-c06-r3-${{ github.run_id }}
+          restore-keys: |
+            u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Test record-work contracts and compile default APKs
+        run: |
+          set -euo pipefail
+          bash ci/u08-contract-dependency-preflight.sh
+          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Verify opt-in amendment contract
+        run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Verify committed lockfiles remain unchanged
+        run: git diff --exit-code -- ':(glob)**/gradle.lockfile'
+      - name: Retain classification and regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r3-scope-and-test-evidence
+          path: |
+            ${{ runner.temp }}/c06-r3/*.json
+            ${{ runner.temp }}/c06-r3/r6a/*.json
+            collect_app/build/test-results
+          if-no-files-found: error
+          retention-days: 14

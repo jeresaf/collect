@@ -92,9 +92,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
             if (!sourceMayAmend) {
                 amend.visibility = View.GONE
                 amend.isEnabled = false
-                status.text = "This source is already amended or its revision " +
-                    "status is unavailable. Select the newer record for an amendment; " +
-                    "an independent follow-up visit may still be prepared."
+                status.setText(R.string.work_source_not_current)
             }
             amend.setOnClickListener { loadVersions(RecordWorkType.AMENDMENT) }
             followup.setOnClickListener { loadVersions(RecordWorkType.FOLLOW_UP) }
@@ -132,7 +130,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
 
     private fun loadVersions(type: RecordWorkType) {
         if (type == RecordWorkType.AMENDMENT && !sourceMayAmend) {
-            status.text = "Amendment blocked: source revision not verified current."
+            status.setText(R.string.work_amend_revision_unverified)
             return
         }
         if (session() == null) {
@@ -160,8 +158,10 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
             candidates.forEach { candidate ->
                 versions.addView(Button(this).apply {
                     isAllCaps = false
-                    text = "${candidate.formTitle}\nVersion ${candidate.version}" +
-                        if (candidate.latest) " (latest)" else ""
+                    text = getString(
+                        if (candidate.latest) R.string.work_version_latest_row else R.string.work_version_row,
+                        candidate.formTitle, candidate.version
+                    )
                     setOnClickListener {
                         chosenTarget = candidate
                         status.text = getString(R.string.work_selected, candidate.version)
@@ -177,7 +177,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
     private fun confirmCreate() {
         val type = chosenType ?: return
         if (type == RecordWorkType.AMENDMENT && !sourceMayAmend) {
-            status.text = "Amendment blocked: select a current server record."
+            status.setText(R.string.work_amend_current_required)
             return
         }
         val target = chosenTarget ?: return
@@ -298,9 +298,10 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
         } else {
             getString(R.string.mapping_native_unavailable)
         }
-        preview.text = base + "\n\n" + prior + "\n\n" + planSummary +
-            "\n\n" + nativeStatus +
-            "\n\n" + getString(R.string.mapping_assessment_blocked)
+        preview.text = getString(
+            R.string.work_preview_sections,
+            base, prior, planSummary, nativeStatus, getString(R.string.mapping_assessment_blocked)
+        )
 
         versions.removeAllViews()
         pathReview = null
@@ -415,7 +416,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
                                 if (binding.workType == RecordWorkType.AMENDMENT) {
                                     versions.addView(Button(this@RecordWorkPrepareActivity).apply {
                                         isAllCaps = false
-                                        text = "Review typed historical field mappings (no transfer)"
+                                        setText(R.string.mapping_open_typed_review)
                                         setOnClickListener {
                                             startActivity(
                                                 QuarantinedTypedReviewActivity.intentFor(
@@ -474,7 +475,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
             button.isAllCaps = false
             val riskText = candidate.risks.joinToString(", ") { it.name }
                 .ifBlank { getString(R.string.mapping_review_candidate) }
-            button.text = candidate.targetPath + "\n" + riskText
+            button.text = getString(R.string.mapping_review_field_row, candidate.targetPath, riskText)
             button.setOnClickListener {
                 val options = mutableListOf(
                     getString(R.string.mapping_review_reenter),
@@ -493,7 +494,7 @@ class RecordWorkPrepareActivity : LocalizedActivity() {
                         }
                         try {
                             review.decide(candidate.targetPath, action)
-                            button.text = candidate.targetPath + "\n" + action.name
+                            button.text = getString(R.string.mapping_review_field_row, candidate.targetPath, action.name)
                             val snapshot = review.snapshot()
                             validationButton.isEnabled =
                                 mayCheckTransfers && snapshot.reviewedEveryTargetPath

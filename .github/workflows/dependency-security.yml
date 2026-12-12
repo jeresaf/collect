@@ -2,7 +2,7 @@ name: Android dependency security assessment
 
 on:
   pull_request:
-    branches: [development]
+    branches: [development, feature/post-u08-code-consolidation]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [development]

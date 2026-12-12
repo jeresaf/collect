@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import org.odk.collect.android.R
 import org.odk.collect.android.injection.DaggerUtils
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
@@ -51,7 +52,7 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
         }
         status = TextView(this).apply {
             textSize = 16f
-            text = "Authorizing mapping review..."
+            setText(R.string.private_typed_review_loading)
         }
         progress = ProgressBar(this)
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -60,7 +61,7 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
             isFillViewport = true
         }
         save = Button(this).apply {
-            text = "Review decisions and confirm"
+            setText(R.string.private_typed_review_confirm)
             isEnabled = false
             setOnClickListener { confirm() }
         }
@@ -70,14 +71,14 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         outer.addView(save)
         recoveryButton = Button(this).apply {
-            text = "Review server records (manual recovery)"
+            setText(R.string.private_review_server_records)
             visibility = View.GONE
             isEnabled = false
             setOnClickListener { reviewConflict() }
         }
         outer.addView(recoveryButton)
         outer.addView(TextView(this).apply {
-            text = "This review only records operator decisions. It does not copy historical answers, finalize or submit data."
+            setText(R.string.private_typed_review_notice)
         })
         setContentView(outer)
         if (projectId.isBlank() || !isUuid(workId) || !activeProjectMatches()) {
@@ -139,8 +140,10 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
                     rows.removeAllViews()
                     authorized.findings.forEach { finding ->
                         rows.addView(TextView(this).apply {
-                            text = finding.targetPath + " · " + finding.nativeType.name +
-                                "\n" + finding.verdict.name + ": " + finding.reason
+                            text = getString(
+                                R.string.private_typed_review_finding,
+                                finding.targetPath, finding.nativeType.name, finding.verdict.name, finding.reason
+                            )
                             setPadding(0, 16, 0, 4)
                         })
                         val values = if (finding.verdict == TypedMappingVerdict.REVIEW_SAME_TYPE)
@@ -201,7 +204,7 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
                         if (request != generation || isFinishing || isDestroyed) return@runOnUiThread
                         progress.visibility = View.GONE
                         result.onSuccess {
-                            status.text = "Encrypted review recorded. No transfer or submission enabled."
+                            status.setText(R.string.private_typed_review_saved)
                             selectors.values.forEach { it.isEnabled = false }
                             save.isEnabled = false
                         }.onFailure { deny(it) }

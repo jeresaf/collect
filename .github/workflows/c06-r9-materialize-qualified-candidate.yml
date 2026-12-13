@@ -19,6 +19,8 @@ jobs:
     if: github.repository == 'jeresaf/collect' && github.ref == 'refs/heads/feature/c06-r9-committed-qualification'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,7 +98,8 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m "C06-R9: commit exact R8 qualified Android dependency and application graph" -m "Qualified run 49044890013; integrated artifact 16647929440; 44 lockfiles, 94,310 entries, 4,894 reviewed changes."
           git diff HEAD^ HEAD --stat
-          test -z "$(git status --porcelain)"
+          git status --porcelain | tee "$RUNNER_TEMP/c06-r9/post-commit-status.txt"
+          test ! -s "$RUNNER_TEMP/c06-r9/post-commit-status.txt"
           git rev-parse HEAD | tee "$RUNNER_TEMP/c06-r9/committed-sha.txt"
           git push origin HEAD:refs/heads/feature/c06-r9-committed-qualification
       - name: Retain materialization evidence
@@ -108,5 +111,6 @@ jobs:
             ${{ runner.temp }}/c06-r9/materialized-paths.txt
             ${{ runner.temp }}/c06-r9/committed-graph-identity.json
             ${{ runner.temp }}/c06-r9/committed-sha.txt
+            ${{ runner.temp }}/c06-r9/post-commit-status.txt
           if-no-files-found: warn
           retention-days: 30

@@ -1,0 +1,201 @@
+package org.odk.collect.android.recordwork
+
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.security.MessageDigest
+import java.security.PublicKey
+import java.security.Signature
+import java.util.Base64
+import java.util.UUID
+
+/**
+ * Evidence-only verifier for the server's explicit authorization envelope.
+ * Neither a valid signature nor a positive inspection permits answer access,
+ * editor admission, finalization or submission. No production wiring.
+ */
+object ExplicitMappingAuthorizationVerifier {
+    private val hash = Regex("[0-9a-f]{64}")
+    private val keyPattern = Regex("[A-Za-z0-9_.:-]{1,64}")
+
+    data class Identity(
+        val grantId: String,
+        val projectId: String,
+        val workId: String,
+        val recommendationId: String,
+        val sourceSubmissionId: String,
+        val targetFormVersionId: String,
+        val originalReviewerId: String,
+        val finalSignerId: String,
+        val sourceInstanceId: String,
+        val sourceXmlSha256: String,
+        val sourceXFormSha256: String,
+        val targetXFormSha256: String,
+        val recommendationSha256: String,
+        val signingKeyId: String,
+        val issuedAt: Long,
+        val notBefore: Long,
+        val expiresAt: Long
+    ) {
+        init {
+            require(ids().all(::validId) && originalReviewerId != finalSignerId)
+            require(sourceInstanceId.startsWith("uuid:") && validId(sourceInstanceId.removePrefix("uuid:")))
+            require(listOf(sourceXmlSha256, sourceXFormSha256, targetXFormSha256,
+                recommendationSha256).all(hash::matches))
+            require(keyPattern.matches(signingKeyId))
+            require(issuedAt >= 0 && issuedAt <= Long.MAX_VALUE - 86400 &&
+                notBefore >= issuedAt && expiresAt > notBefore && expiresAt <= issuedAt + 86400)
+        }
+
+        internal fun ids() = listOf(grantId, projectId, workId, recommendationId, sourceSubmissionId,
+            targetFormVersionId, originalReviewerId, finalSignerId)
+    }
+
+    data class Scope(
+        val identity: Identity,
+        val manifest: ExplicitMappingManifest,
+        val intendedActorId: String,
+        val endorsementSha256: String,
+        val consentEvidenceSha256: String,
+        val consentExpiresAt: Long
+    ) {
+        init {
+            require(validId(intendedActorId) && intendedActorId != identity.originalReviewerId &&
+                intendedActorId != identity.finalSignerId)
+            require(hash.matches(endorsementSha256) && hash.matches(consentEvidenceSha256) &&
+                identity.expiresAt <= consentExpiresAt)
+            require(manifest.workId == identity.workId &&
+                manifest.sourceSubmissionId == identity.sourceSubmissionId &&
+                manifest.targetFormVersionId == identity.targetFormVersionId &&
+                manifest.sourceXFormSha256 == identity.sourceXFormSha256 &&
+                manifest.targetXFormSha256 == identity.targetXFormSha256)
+        }
+    }
+
+    data class Envelope(val scope: Scope, val signatureBase64Url: String) {
+        init {
+            require(signatureBase64Url.matches(Regex("[A-Za-z0-9_-]{86}")))
+            val decoded = Base64.getUrlDecoder().decode(signatureBase64Url)
+            require(decoded.size == 64 &&
+                Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) == signatureBase64Url)
+        }
+    }
+
+    /** Fingerprint must come from independently authenticated current server evidence. */
+    data class Expected(val canonicalSha256: String, val intendedActorId: String, val signingKeyId: String) {
+        init {
+            require(hash.matches(canonicalSha256) && validId(intendedActorId) &&
+                keyPattern.matches(signingKeyId))
+        }
+    }
+
+    fun interface CurrentVeto {
+        fun isBlocked(grantId: String, keyId: String, consentEvidenceSha256: String): Boolean
+    }
+
+    data class Evidence(val state: String) {
+        val canReadHistoricalAnswers: Boolean get() = false
+        val canIssueGrant: Boolean get() = false
+        val canTransfer: Boolean get() = false
+        val canFinalize: Boolean get() = false
+        val canUpload: Boolean get() = false
+    }
+
+    fun inspect(
+        envelope: Envelope?,
+        trustedKey: PublicKey?,
+        expected: Expected?,
+        nowEpochSecond: Long,
+        veto: CurrentVeto?
+    ): Evidence {
+        if (envelope == null || trustedKey == null || expected == null || veto == null) {
+            return Evidence("BLOCKED_MISSING_VERIFICATION_CONTEXT")
+        }
+        val scope = envelope.scope
+        val identity = scope.identity
+        val bytes = canonicalBytes(scope)
+        try {
+            val verifier = Signature.getInstance("Ed25519")
+            verifier.initVerify(trustedKey)
+            verifier.update(bytes)
+            if (!verifier.verify(Base64.getUrlDecoder().decode(envelope.signatureBase64Url))) {
+                return Evidence("BLOCKED_BAD_SIGNATURE")
+            }
+        } catch (_: Exception) {
+            return Evidence("BLOCKED_UNTRUSTED_KEY_OR_SIGNATURE")
+        }
+        if (sha256(bytes) != expected.canonicalSha256 || scope.intendedActorId != expected.intendedActorId ||
+            identity.signingKeyId != expected.signingKeyId) {
+            return Evidence("BLOCKED_CONTEXT_OR_EVIDENCE_DRIFT")
+        }
+        if (nowEpochSecond < identity.notBefore || nowEpochSecond >= identity.expiresAt ||
+            nowEpochSecond >= scope.consentExpiresAt) {
+            return Evidence("BLOCKED_NOT_YET_VALID_OR_EXPIRED")
+        }
+        try {
+            if (veto.isBlocked(identity.grantId, identity.signingKeyId, scope.consentEvidenceSha256)) {
+                return Evidence("BLOCKED_REVOKED_WITHDRAWN_OR_DENIED")
+            }
+        } catch (_: Exception) {
+            return Evidence("BLOCKED_VETO_UNAVAILABLE")
+        }
+        return Evidence("VERIFIED_EXPLICIT_SIGNATURE_ONLY_NO_OPERATIONAL_GRANT")
+    }
+
+    fun canonicalBytes(scope: Scope): ByteArray {
+        val identity = scope.identity
+        val legacy = ByteArrayOutputStream()
+        DataOutputStream(legacy).use { out ->
+            out.frame("DATA_COLLECTOR_TYPED_MAPPING_GRANT_V1".toByteArray(Charsets.US_ASCII))
+            identity.ids().forEach { out.uuid(it) }
+            listOf(identity.sourceInstanceId, identity.sourceXmlSha256, identity.sourceXFormSha256,
+                identity.targetXFormSha256, identity.recommendationSha256, identity.signingKeyId)
+                .forEach { out.frame(it.toByteArray(Charsets.UTF_8)) }
+            out.writeLong(identity.issuedAt)
+            out.writeLong(identity.notBefore)
+            out.writeLong(identity.expiresAt)
+            out.writeInt(scope.manifest.rules.size)
+            scope.manifest.rules.forEach { rule ->
+                out.frame(rule.targetPath.toByteArray(Charsets.UTF_8))
+                // Explicit stable wire numbers; do not depend on enum ordering.
+                out.writeInt(when (rule.type) {
+                    ExplicitScalarType.TEXT -> 0
+                    ExplicitScalarType.INTEGER -> 1
+                    ExplicitScalarType.DECIMAL -> 2
+                    ExplicitScalarType.DATE -> 3
+                })
+            }
+        }
+        val result = ByteArrayOutputStream()
+        DataOutputStream(result).use { out ->
+            out.frame("DATA_COLLECTOR_EXPLICIT_AUTHORIZATION_V1".toByteArray(Charsets.US_ASCII))
+            out.frame(legacy.toByteArray())
+            out.frame(scope.manifest.canonicalBytes())
+            out.uuid(scope.intendedActorId)
+            out.frame(scope.endorsementSha256.toByteArray(Charsets.US_ASCII))
+            out.frame(scope.consentEvidenceSha256.toByteArray(Charsets.US_ASCII))
+            out.writeLong(scope.consentExpiresAt)
+        }
+        return result.toByteArray()
+    }
+
+    fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun validId(value: String): Boolean = try {
+        UUID.fromString(value).toString() == value && UUID.fromString(value) != UUID(0, 0)
+    } catch (_: IllegalArgumentException) {
+        false
+    }
+
+    private fun DataOutputStream.uuid(value: String) {
+        val id = UUID.fromString(value)
+        writeLong(id.mostSignificantBits)
+        writeLong(id.leastSignificantBits)
+    }
+
+    private fun DataOutputStream.frame(bytes: ByteArray) {
+        writeInt(bytes.size)
+        write(bytes)
+    }
+}

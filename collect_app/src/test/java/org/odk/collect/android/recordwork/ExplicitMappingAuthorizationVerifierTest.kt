@@ -1,0 +1,71 @@
+package org.odk.collect.android.recordwork
+
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
+import java.util.UUID
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+class ExplicitMappingAuthorizationVerifierTest {
+    private val verifier = ExplicitMappingAuthorizationVerifier
+    private fun id(value: Long) = UUID(0, value).toString()
+    private val identity = ExplicitMappingAuthorizationVerifier.Identity(
+        id(1), id(2), id(3), id(4), id(5), id(6), id(7), id(8),
+        "uuid:" + id(10), "a".repeat(64), "b".repeat(64), "c".repeat(64),
+        "d".repeat(64), "synthetic-key", 1790000000, 1790000001, 1790000060
+    )
+    private fun manifest(source: String) = ExplicitMappingManifest(
+        id(3), id(5), id(6), "b".repeat(64), "c".repeat(64),
+        listOf(ExplicitFieldRule(source, "/data/renamed", ExplicitScalarType.TEXT))
+    )
+    private val scope = ExplicitMappingAuthorizationVerifier.Scope(
+        identity, manifest("/data/former"), id(9), "e".repeat(64), "f".repeat(64), 1790000120
+    )
+
+    @Test fun canonicalVectorMatchesBackendFraming() {
+        val bytes = verifier.canonicalBytes(scope)
+        assertEquals(1074, bytes.size)
+        assertEquals("3c258bd81c8eaa65293caaceb9d6a4de7123ee2f703c5176eee28076f97669ed",
+            verifier.sha256(bytes))
+    }
+
+    @Test fun validSignatureIsEvidenceOnlyAndChangedScopeFailsClosed() {
+        val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        fun sign(value: ExplicitMappingAuthorizationVerifier.Scope): ExplicitMappingAuthorizationVerifier.Envelope {
+            val signer = Signature.getInstance("Ed25519")
+            signer.initSign(keys.private)
+            signer.update(verifier.canonicalBytes(value))
+            return ExplicitMappingAuthorizationVerifier.Envelope(value,
+                Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign()))
+        }
+        val envelope = sign(scope)
+        val expected = ExplicitMappingAuthorizationVerifier.Expected(
+            verifier.sha256(verifier.canonicalBytes(scope)), id(9), "synthetic-key"
+        )
+        val allow = ExplicitMappingAuthorizationVerifier.CurrentVeto { _, _, _ -> false }
+        val evidence = verifier.inspect(envelope, keys.public, expected, 1790000002, allow)
+        assertEquals("VERIFIED_EXPLICIT_SIGNATURE_ONLY_NO_OPERATIONAL_GRANT", evidence.state)
+        assertFalse(evidence.canReadHistoricalAnswers)
+        assertFalse(evidence.canIssueGrant)
+        assertFalse(evidence.canTransfer)
+        assertFalse(evidence.canFinalize)
+        assertFalse(evidence.canUpload)
+        val changed = scope.copy(manifest = manifest("/data/substitute"))
+        assertEquals("BLOCKED_BAD_SIGNATURE", verifier.inspect(envelope.copy(scope = changed),
+            keys.public, expected, 1790000002, allow).state)
+        assertEquals("BLOCKED_CONTEXT_OR_EVIDENCE_DRIFT", verifier.inspect(sign(changed),
+            keys.public, expected, 1790000002, allow).state)
+        assertEquals("BLOCKED_CONTEXT_OR_EVIDENCE_DRIFT", verifier.inspect(envelope,
+            keys.public, expected.copy(intendedActorId = id(11)), 1790000002, allow).state)
+        assertEquals("BLOCKED_NOT_YET_VALID_OR_EXPIRED", verifier.inspect(envelope,
+            keys.public, expected, 1790000060, allow).state)
+        assertEquals("BLOCKED_REVOKED_WITHDRAWN_OR_DENIED", verifier.inspect(envelope,
+            keys.public, expected, 1790000002) { _, _, _ -> true }.state)
+        assertEquals("BLOCKED_VETO_UNAVAILABLE", verifier.inspect(envelope,
+            keys.public, expected, 1790000002) { _, _, _ -> error("synthetic unavailable") }.state)
+        assertEquals("BLOCKED_MISSING_VERIFICATION_CONTEXT", verifier.inspect(envelope,
+            keys.public, expected, 1790000002, null).state)
+    }
+}

@@ -2,9 +2,12 @@ package org.odk.collect.android.recordwork
 
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.Security
 import java.security.PublicKey
 import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import java.util.UUID
 
@@ -98,6 +101,30 @@ object ExplicitMappingAuthorizationVerifier {
         val canTransfer: Boolean get() = false
         val canFinalize: Boolean get() = false
         val canUpload: Boolean get() = false
+    }
+
+    /**
+     * Import an externally provisioned Ed25519 SPKI, not an Android Keystore
+     * key handle. Android may advertise a KeyFactory that cannot import SPKI.
+     * The caller must authenticate the key independently before inspection.
+     */
+    fun importPublicKey(encoded: ByteArray): PublicKey? {
+        // RFC 8410: Ed25519 SubjectPublicKeyInfo, absent parameters, 32-byte key.
+        val prefix = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00)
+        if (encoded.size != prefix.size + 32 || !encoded.copyOfRange(0, prefix.size).contentEquals(prefix)) {
+            return null
+        }
+        for (provider in Security.getProviders()) {
+            if (provider.name == "AndroidKeyStore") continue
+            try {
+                val key = KeyFactory.getInstance("Ed25519", provider)
+                    .generatePublic(X509EncodedKeySpec(encoded))
+                if (key.encoded?.contentEquals(encoded) == true) return key
+            } catch (_: java.security.GeneralSecurityException) {
+                // Try another installed provider; never change the algorithm.
+            }
+        }
+        return null
     }
 
     fun inspect(

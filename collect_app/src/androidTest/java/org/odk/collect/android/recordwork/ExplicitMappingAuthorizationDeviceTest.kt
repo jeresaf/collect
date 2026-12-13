@@ -3,10 +3,9 @@ package org.odk.collect.android.recordwork
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.security.KeyFactory
-import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 import java.util.UUID
 
@@ -39,11 +38,13 @@ class ExplicitMappingAuthorizationDeviceTest {
             "3c258bd81c8eaa65293caaceb9d6a4de7123ee2f703c5176eee28076f97669ed",
             id(9), "synthetic-key"
         )
-        val publicKey = KeyFactory.getInstance("Ed25519").generatePublic(
-            X509EncodedKeySpec(Base64.getDecoder().decode(
-                "MCowBQYDK2VwAyEA614hrzmWkdAwPCMJljtXTr5aAETeZccGeP8Da5bAqAU="
-            ))
+        val encodedKey = Base64.getDecoder().decode(
+            "MCowBQYDK2VwAyEA614hrzmWkdAwPCMJljtXTr5aAETeZccGeP8Da5bAqAU="
         )
+        val publicKey = requireNotNull(verifier.importPublicKey(encodedKey))
+        assertNull(verifier.importPublicKey(encodedKey.copyOf(encodedKey.size - 1)))
+        val wrongAlgorithm = encodedKey.copyOf().apply { this[8] = 0x71 }
+        assertNull(verifier.importPublicKey(wrongAlgorithm))
         val envelope = ExplicitMappingAuthorizationVerifier.Envelope(
             scope,
             "fXtKUqlhvcFVJx2R5rG7z5VAc7rups1FnuY2Kwz3vXj3dsfDfOZmzNmx0rmGoFWP1NlihXelia6Npqj60NtoCg"

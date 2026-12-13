@@ -11,19 +11,19 @@ on:
 # Supersede only cleanup-branch runs, without cancelling historical evidence
 # runs or cross-repository PRs. Contract and connected workflows stay separate.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification') && 'latest' || github.run_id }}
-  cancel-in-progress: ${{ ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification') }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification')) && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification')) }}
 
 permissions:
   contents: read
 
 env:
   U08_ANDROID_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' && 'f21962e29ac189959a082469c0085cf59ca4aaca' || (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' && '0a610bccc5e8fcd308e3d9533e0c5ee6f5f4111b' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
+  U08_BACKEND_SHA: ${{ ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' && '0a610bccc5e8fcd308e3d9533e0c5ee6f5f4111b' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
 
 jobs:
   backend-build:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || (github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation' || github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification')))
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || (github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation' || (github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification' || github.event.pull_request.head.ref == 'feature/c06-r9-committed-qualification'))))
     name: Build one pinned backend for all emulator profiles
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -79,7 +79,7 @@ jobs:
           overwrite: true
           retention-days: 7
   android-dependency-preparation:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || (github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation' || github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification')))
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || (github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation' || (github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification' || github.event.pull_request.head.ref == 'feature/c06-r9-committed-qualification'))))
     name: Prepare shared Android build dependencies
     runs-on: ubuntu-24.04
     timeout-minutes: 45

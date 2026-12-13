@@ -1,0 +1,112 @@
+name: C06-R9 materialize qualified candidate
+
+on:
+  push:
+    branches: [feature/c06-r9-committed-qualification]
+    paths: ['.github/workflows/c06-r9-materialize-qualified-candidate.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: c06-r9-materialization
+  cancel-in-progress: false
+
+jobs:
+  materialize:
+    if: github.repository == 'jeresaf/collect' && github.ref == 'refs/heads/feature/c06-r9-committed-qualification'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Require the exact qualified starting tree
+        run: |
+          set -euo pipefail
+          baseline=d30202ec672d1f22279c76b26c1bad579ec768cb
+          test "$(git diff --name-only "$baseline" HEAD)" = ".github/workflows/c06-r9-materialize-qualified-candidate.yml"
+          test -z "$(git status --porcelain)"
+      - name: Retrieve exact successful integration artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: c06-r8-integration-evidence
+          run-id: 49044890013
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/c06-r9
+      - name: Verify qualified patch and apply atomically
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r9"
+          echo "1ea765f409866e977ef904c1e68b239fc04ec2a37393f5178b6c07b28ce5c321  $d/integrated.patch" | sha256sum -c -
+          git apply --index --check "$d/integrated.patch"
+          git apply --index "$d/integrated.patch"
+          test -z "$(git ls-files -u)"
+          git diff --cached --check
+          git diff --cached --name-only > "$d/materialized-paths.txt"
+          PYTHONPATH=ci python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          from gradle_dependency_scope import inventory
+
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r9"
+          changed = set((d / "materialized-paths.txt").read_text().splitlines())
+          paths = sorted(p for p in subprocess.check_output(
+              ["git", "ls-files", "-z", "--", ":(glob)**/gradle.lockfile"]
+          ).decode().split("\0") if p)
+          source = set((d / "pr105-source-paths.txt").read_text().splitlines())
+          assert len(source) == 8
+          other = {"build.gradle.kts", "gradle/libs.versions.toml", "config/c06-r7-targets.tsv"}
+          assert len(changed) == 54
+          assert changed - set(paths) == source | other
+          assert len(changed & set(paths)) == 43
+          assert len(paths) == len(set(paths)) == 44
+          manifest = {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths}
+          manifest_bytes = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+          graph = inventory(Path("."))
+          graph_bytes = (json.dumps([[*k, v] for k, v in sorted(graph.items())], separators=(",", ":")) + "\n").encode()
+          actual = {"lockfiles": len(paths), "entries": len(graph),
+                    "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                    "graph_sha256": hashlib.sha256(graph_bytes).hexdigest()}
+          expected = {"lockfiles": 44, "entries": 94310,
+                      "manifest_sha256": "3927cf7e7adf25cee6f14089a97115efd6c3fca16377c7a52d3f0d614b5a57c1",
+                      "graph_sha256": "311a6d5c2b4411a9215b742faed5a4acdac058ece4ca332d0449a51aa4af7ce7"}
+          assert actual == expected, actual
+          policy = Path("config/c06-r7-targets.tsv").read_text().splitlines()
+          entries = [line.split("\t") for line in policy if line.strip() and not line.startswith("#")]
+          assert len(entries) == 3276
+          assert all(len(row) == 4 for row in entries)
+          assert len({(m, c, a) for m, c, a, _ in entries}) == len(entries)
+          assert all(graph[(m, a, c)] == v for m, c, a, v in entries)
+          assert not subprocess.check_output(["git", "diff", "--name-only"]).strip()
+          (d / "committed-graph-identity.json").write_text(json.dumps(actual, indent=2) + "\n")
+          print(json.dumps(actual, sort_keys=True))
+          PY
+      - name: Commit and push exact qualified candidate to isolated branch
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/feature/c06-r9-committed-qualification | cut -f1)" = "$GITHUB_SHA"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "C06-R9: commit exact R8 qualified Android dependency and application graph" -m "Qualified run 49044890013; integrated artifact 16647929440; 44 lockfiles, 94,310 entries, 4,894 reviewed changes."
+          git diff HEAD^ HEAD --stat
+          test -z "$(git status --porcelain)"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/c06-r9/committed-sha.txt"
+          git push origin HEAD:refs/heads/feature/c06-r9-committed-qualification
+      - name: Retain materialization evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r9-materialization-evidence
+          path: |
+            ${{ runner.temp }}/c06-r9/materialized-paths.txt
+            ${{ runner.temp }}/c06-r9/committed-graph-identity.json
+            ${{ runner.temp }}/c06-r9/committed-sha.txt
+          if-no-files-found: warn
+          retention-days: 30

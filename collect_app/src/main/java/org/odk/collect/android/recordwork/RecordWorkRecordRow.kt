@@ -2,6 +2,7 @@ package org.odk.collect.android.recordwork
 
 import android.content.Context
 import android.widget.Button
+import org.odk.collect.android.R
 
 /**
  * Renders a *server-provided* record as an Android choice.
@@ -22,14 +23,16 @@ internal object RecordWorkRecordRow {
     ): Button = Button(context).apply {
         val amendmentLabel = when (record.amendmentRevision) {
             RemoteAmendmentRevision.CURRENT ->
-                "No archived amendment shown (server rechecks before creating work)"
+                context.getString(R.string.record_revision_current)
             RemoteAmendmentRevision.SUPERSEDED ->
-                "Historical record — already amended; choose its newer revision"
+                context.getString(R.string.record_revision_superseded)
             RemoteAmendmentRevision.UNKNOWN ->
-                "Revision status unavailable — amendment creation blocked"
+                context.getString(R.string.record_revision_unknown)
         }
-        text = "${record.submittedAt}\n${record.submissionId}\n" +
-            "Form: ${record.formId}\n$amendmentLabel"
+        text = context.getString(
+            R.string.record_revision_row,
+            record.submittedAt, record.submissionId, record.formId, amendmentLabel
+        )
         isAllCaps = false
         setOnClickListener { onSelect(record) }
     }

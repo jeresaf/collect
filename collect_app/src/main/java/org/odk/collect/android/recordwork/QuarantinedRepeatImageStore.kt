@@ -187,7 +187,7 @@ class QuarantinedRepeatImageStore(
             !java.nio.file.Files.isSymbolicLink(dir.toPath()) &&
             dir.canonicalFile.parentFile?.name == binding.projectId &&
             dir.canonicalFile.parentFile?.parentFile?.name ==
-                QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
+            QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
             "Private repeat image cannot escape its work-item vault"
         }
         val pathHash = QuarantinedPrivateImageStore.digest(

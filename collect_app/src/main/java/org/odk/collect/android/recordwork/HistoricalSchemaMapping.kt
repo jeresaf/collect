@@ -209,7 +209,9 @@ object HistoricalSchemaMappingEngine {
         }
         val removed = if (safeIdentity) {
             requireNotNull(original).fields.keys - target.fields.keys
-        } else emptySet()
+        } else {
+            emptySet()
+        }
 
         return HistoricalMappingPlan(
             workId, sourceSubmissionId, targetFormVersionId, workType,
@@ -355,8 +357,11 @@ object HistoricalSchemaMappingEngine {
                     val dynamic = choice?.let { c ->
                         descendants(c).any { local(it) == "itemset" } || hasItems.isNullOrEmpty()
                     } ?: false
-                    val type = if (bind == null) "unbound" else
+                    val type = if (bind == null) {
+                        "unbound"
+                    } else {
                         bind.getAttribute("type").lowercase().ifBlank { "string" }
+                    }
                     // A group's bind may impose relevance, readonly or
                     // constraints on otherwise uncomplicated descendants.
                     val applicable = binds.entries.filter { (boundPath, _) ->
@@ -395,7 +400,9 @@ object HistoricalSchemaMappingEngine {
                         signature, choiceMeaning
                     )
                 }
-            } else kids.forEach { collect(it, path + "/" + local(it), depth + 1) }
+            } else {
+                kids.forEach { collect(it, path + "/" + local(it), depth + 1) }
+            }
         }
         collect(root, "/" + local(root), 0)
         require(found.size <= MAX_NODES / 6)

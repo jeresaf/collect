@@ -8,3 +8,5 @@ Explicit V1 mapping manifest: one-to-one source/target paths, bounded sorted ASC
 
 
 Package 3 connected preservation gate: all 14 existing Android/PostgreSQL HTTPS profiles now run on this branch against pinned backend 6585fae820840a82ea40d060e33c8a394a0ea539 (V10 provenance and V11 consent evidence). This does not exercise operational historical-answer import or prove consent; it protects established U08 behavior while authorization is being built.
+
+C06 reconciliation: integrate qualified Android development `f55adfe4b96d8191d6f0054dc2c0b2bff0a89460` while retaining all Package 3 schema validation, explicit mapping and regression tests. Connected workflow selects qualified U06 backend `1a65e26cc034ac39855a31800bb5129e98206196` only for this feature branch; development and historical branch pins remain unchanged. Preserve all 14 connected profiles, protected contract, debug/instrumentation builds and opt-in amendment checks. No operational historical answer transfer or grant activation.

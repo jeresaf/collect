@@ -54,11 +54,11 @@ class NativeTypedValueProofProbe(private val privateCache: File) {
             reviewed.targetXFormSha256 == binding.targetXFormSha256 &&
             reviewed.sourceXmlSha256 == binding.sourceXmlSha256 &&
             ReviewedScalarTransferProbe.sha256(source.sourceXml) ==
-                binding.sourceXmlSha256 &&
+            binding.sourceXmlSha256 &&
             ReviewedScalarTransferProbe.sha256(source.sourceXFormXml) ==
-                binding.sourceXFormSha256 &&
+            binding.sourceXFormSha256 &&
             ReviewedScalarTransferProbe.sha256(source.targetXFormXml) ==
-                binding.targetXFormSha256 &&
+            binding.targetXFormSha256 &&
             !reviewed.canReadHistoricalAnswers && !reviewed.canTransfer &&
             !reviewed.canFinalize && !reviewed.canUpload &&
             reviewed.candidatePaths.size == reviewed.pathsRequestingSeparateReview &&
@@ -87,7 +87,7 @@ class NativeTypedValueProofProbe(private val privateCache: File) {
         val originalInstanceId = exactLeaf(root,
             "/" + root.name + "/meta/instanceID")?.value?.value as? String
         require(root.name == plan.candidates.first().targetPath
-                .removePrefix("/").substringBefore("/") &&
+            .removePrefix("/").substringBefore("/") &&
             originalInstanceId == binding.sourceInstanceId) {
             "Original instance ID or root differs from the protected work"
         }

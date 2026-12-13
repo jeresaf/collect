@@ -30,12 +30,12 @@ class NativeTypedValueProofProbeTest {
           </instance><bind nodeset="/data/age" type="$type"/></model></h:head>
           <h:body><input ref="/data/age"><label>Age</label></input></h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
     private fun original(value: String = "27") = """
         <data id="household" version="1">
           <age>$value</age><meta><instanceID>$instance</instanceID></meta>
         </data>
-    """.trimIndent()
+        """.trimIndent()
 
     private data class Fixture(
         val binding: QuarantinedWorkDraft,

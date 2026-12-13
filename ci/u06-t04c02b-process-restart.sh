@@ -5,6 +5,72 @@ set -euo pipefail
 APP_ID=org.jeresaf.datacollector.android
 CLASS=org.odk.collect.android.recordwork.ConnectedRestartDraftBoundaryTest
 
+# This script only provisions disposable CI emulators. Keep the screen awake
+# throughout long builds and prevent launching instrumentation during a
+# transient keyguard/window transition. Never bypass an Espresso assertion.
+if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != 1 ]]; then
+  echo "::error::Connected CI requires an emulator"
+  exit 1
+fi
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 2147483647
+
+prepare_ui_device() {
+  local attempt power windows
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard
+  # Return to the real launcher before ActivityScenario starts the app.
+  adb shell input keyevent KEYCODE_HOME
+  for attempt in $(seq 1 30); do
+    power="$(adb shell dumpsys power)"
+    windows="$(adb shell dumpsys window)"
+    if grep -Eq 'mWakefulness=Awake([[:space:]]|$)' <<<"$power" &&
+       grep -Eq 'mCurrentFocus=Window\{' <<<"$windows"; then
+      echo "U06_DEVICE_READY: awake, focused window present"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "::error::Emulator did not reach an awake focused state"
+  return 1
+}
+
+# Acquire and compile before executing any stateful instrumentation. Retry
+# only recognized dependency-download throttling, never test failures.
+build_with_rate_limit_retry() {
+  local log="$1"
+  shift
+  local attempt status
+  for attempt in 1 2 3; do
+    if ./gradlew "$@" --no-daemon --stacktrace >"$log" 2>&1; then
+      return 0
+    else
+      status=$?
+    fi
+    if [[ "$attempt" == 3 ]] ||
+       ! grep -Eq 'Received status code 429 from server|HTTP Status: 429|429 Too Many Requests' "$log" ||
+       ! grep -Eq 'Could not (GET|HEAD|resolve|get resource)' "$log"; then
+      echo "::error::Gradle build failed (attempt $attempt, exit $status)"
+      if grep -Eq 'Received status code 429 from server|HTTP Status: 429|429 Too Many Requests' "$log"; then
+        echo "Gradle diagnostic: HTTP 429 observed"
+      fi
+      # Report fixed classifications without exposing repository URLs or credentials.
+      if grep -Eq 'Could not (GET|HEAD|resolve|get resource)' "$log"; then
+        echo "Gradle diagnostic: dependency resolution failure observed"
+      fi
+      if grep -Eq '^BUILD FAILED' "$log"; then
+        echo "Gradle diagnostic: build failure marker observed"
+      fi
+      return "$status"
+    fi
+    echo "Dependency acquisition throttled; retrying build only (attempt $attempt)"
+    sleep "$((attempt * 30))"
+  done
+}
+
+build_with_rate_limit_retry /tmp/u06-initial-build.log \
+  :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest
+
 ./gradlew :collect_app:connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest,org.odk.collect.android.recordwork.ConnectedRecordDiscoveryTest,org.odk.collect.android.recordwork.ConnectedStaleWorkRecoveryTest,org.odk.collect.android.recordwork.ConnectedRecoveryUiDenialTest \
   --no-daemon --stacktrace
@@ -82,7 +148,7 @@ fi
 if [[ "${U06_ACK_PROFILE:-acknowledged}" == bound-amendment* ]]; then
   bound_property+=(-PCOLLECT_PROTECTED_AMENDMENTS=true)
 fi
-./gradlew :collect_app:installDebug "${bound_property[@]}" --no-daemon --stacktrace >/tmp/u06-ui-debug-install.log 2>&1 || {
+build_with_rate_limit_retry /tmp/u06-ui-debug-install.log :collect_app:installDebug "${bound_property[@]}" || {
   echo "::error::Ephemeral-CA debug APK rebuild/install failed"
   tail -n 60 /tmp/u06-ui-debug-install.log
   exit 1
@@ -107,9 +173,7 @@ do
   ui_output_file="/tmp/u06-ui-${method}.txt"
   adb shell am force-stop "$APP_ID"
   adb shell pm clear "$APP_ID" >/dev/null
-  # Test-only wake/unlock; keep actual first-launch focus and all assertions.
-  adb shell input keyevent KEYCODE_WAKEUP
-  adb shell wm dismiss-keyguard
+  prepare_ui_device
   # Fresh synthetic diagnostic window; no raw logcat is exported.
   adb logcat -c
   adb shell am instrument -w -e class "${ui_class}#${method}" \

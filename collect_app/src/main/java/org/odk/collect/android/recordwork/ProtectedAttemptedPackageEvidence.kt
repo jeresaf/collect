@@ -15,8 +15,8 @@ internal data class ProtectedAttemptedPackageEvidence(
 
     companion object {
         internal fun parse(canonical: ByteArray, b: QuarantinedWorkDraft,
-                           attempt: ProtectedSubmittedReceipt,
-                           consumePart: ((String, String, ByteArray) -> Unit)? = null): ProtectedAttemptedPackageEvidence {
+            attempt: ProtectedSubmittedReceipt,
+            consumePart: ((String, String, ByteArray) -> Unit)? = null): ProtectedAttemptedPackageEvidence {
             require(canonical.size in 1..(13 * 1024 * 1024 - 30) &&
                 QuarantinedPrivateImageStore.digest(canonical) == attempt.packageSha256)
             DataInputStream(ByteArrayInputStream(canonical)).use { input ->

@@ -145,7 +145,9 @@ object CrossVersionAssessmentEngine {
             if (bind != null) {
                 if (bind.type.lowercase() in mediaTypes) flag(path, MappingIssue.MEDIA_REVIEW)
                 if (bind.calculate.isNotBlank() || bind.readonly == "true" ||
-                    bind.readonly == "true()") flag(path, MappingIssue.CALCULATED_OR_READ_ONLY)
+                    bind.readonly == "true()") {
+                    flag(path, MappingIssue.CALCULATED_OR_READ_ONLY)
+                }
                 if (bind.relevant.isNotBlank() || bind.constraint.isNotBlank()) {
                     flag(path, MappingIssue.RELEVANCE_OR_CONSTRAINT)
                 }
@@ -180,8 +182,11 @@ object CrossVersionAssessmentEngine {
         // has no matching answer; missing target structures are still reviewed.
         repeats.forEach { flag(it, MappingIssue.REPEAT_REVIEW) }
         for ((path, choice) in choices) {
-            flag(path, if (choice.dynamic) MappingIssue.DYNAMIC_CHOICE_REVIEW
-                       else MappingIssue.STATIC_CHOICE_REVIEW)
+            flag(path, if (choice.dynamic) {
+                MappingIssue.DYNAMIC_CHOICE_REVIEW
+            } else {
+                MappingIssue.STATIC_CHOICE_REVIEW
+            })
         }
 
         require(findings.size <= MAX_FIELDS) { "Assessment exceeds safe complexity" }
@@ -264,13 +269,17 @@ object CrossVersionAssessmentEngine {
             .mapNotNull { b ->
                 val path = (b.getAttribute("nodeset").ifBlank { b.getAttribute("ref") })
                     .trim()
-                if (path.isBlank()) null else path to BindInfo(
-                    type = b.getAttribute("type"),
-                    calculate = b.getAttribute("calculate"),
-                    readonly = b.getAttribute("readonly"),
-                    relevant = b.getAttribute("relevant"),
-                    constraint = b.getAttribute("constraint")
-                )
+                if (path.isBlank()) {
+                    null
+                } else {
+                    path to BindInfo(
+                        type = b.getAttribute("type"),
+                        calculate = b.getAttribute("calculate"),
+                        readonly = b.getAttribute("readonly"),
+                        relevant = b.getAttribute("relevant"),
+                        constraint = b.getAttribute("constraint")
+                    )
+                }
             }.toMap()
 
     private fun extractRepeatPaths(doc: Document): Set<String> =

@@ -43,7 +43,7 @@ class JavaRosaStagingProbeTest {
             <input ref="/data/name"><label>Name</label></input>
           </h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
 
     private val original = xform("1")
     private val selected = xform("2")

@@ -1,0 +1,417 @@
+name: C06-R8 integrated Android qualification
+
+on:
+  push:
+    branches: [feature/c06-r8-integrated-qualification]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c06-r8-integrated-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Reconcile pinned PR105 application changes without dropping R7 changes
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r8"
+          mkdir -p "$d"
+          common=2b5fedd9bcf3f99708993e24360c88d0ab38849a
+          r3=d93936227eb10863ac9428a4fba0fcd13c0d92b3
+          r7=77bf4e9aa06963b6f41ccedb60dbe011e53e9183
+          test "$(git merge-base "$r3" "$r7")" = "$common"
+          git diff --name-only "$r7" HEAD > "$d/branch-delta.txt"
+          test "$(cat "$d/branch-delta.txt")" = ".github/workflows/c06-r8-integrated-qualification.yml"
+          git diff --binary "$common" "$r3" -- collect_app/src/ > "$d/pr105-source.patch"
+          test -s "$d/pr105-source.patch"
+          git diff --name-only "$common" "$r3" -- collect_app/src/ > "$d/pr105-source-paths.txt"
+          git apply --3way --index "$d/pr105-source.patch" 2>&1 | tee "$d/source-merge.log"
+          test -z "$(git ls-files -u)"
+          git diff --cached --check
+          git diff --binary HEAD -- collect_app/src/ > "$d/integrated-source.patch"
+          test -s "$d/integrated-source.patch"
+      - name: Prepare targeted application candidate and baseline inventory
+        run: python3 ci/application_dependency_candidate.py prepare --evidence "$RUNNER_TEMP/c06-r7"
+      - name: Verify seeded candidate identity before network dependency acquisition
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r7"
+          cat > "$d/verify-lock-identity.py" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from gradle_dependency_scope import inventory
+          
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r7"
+          paths = sorted(p for p in subprocess.check_output(
+              ["git", "ls-files", "-z", "--", ":(glob)**/gradle.lockfile"]
+          ).decode().split("\0") if p)
+          assert len(paths) == len(set(paths)) == 44, "Qualified lockfile set changed"
+          manifest = {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths}
+          manifest_bytes = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+          (d / "qualified-lock-manifest.json").write_bytes(manifest_bytes)
+          graph = inventory(Path("."))
+          graph_bytes = (json.dumps([[*k, v] for k, v in sorted(graph.items())], separators=(",", ":")) + "\n").encode()
+          actual = {"lockfiles": len(paths), "entries": len(graph),
+                    "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                    "graph_sha256": hashlib.sha256(graph_bytes).hexdigest()}
+          expected = {"lockfiles": 44, "entries": 94310,
+                      "manifest_sha256": "e2085bc75542bfb7d51665a787e1a12a40c1ed4d9c922f4aebb37cbb09cfcfd8",
+                      "graph_sha256": "356a46d229afe82aba3aec2939a06ae8664ac416d4fafa19aa98bfec7b67459c"}
+          if sys.argv[1:] == ["integrated"]:
+              expected["manifest_sha256"] = "3927cf7e7adf25cee6f14089a97115efd6c3fca16377c7a52d3f0d614b5a57c1"
+              expected["graph_sha256"] = "311a6d5c2b4411a9215b742faed5a4acdac058ece4ca332d0449a51aa4af7ce7"
+          elif sys.argv[1:]:
+              raise SystemExit("Unknown graph identity mode")
+          (d / "qualified-graph-identity.json").write_text(json.dumps({"expected": expected, "actual": actual}, indent=2) + "\n")
+          print(json.dumps(actual, sort_keys=True))
+          if actual != expected:
+              raise SystemExit("Candidate differs from exact R7 qualified artifact 16646180024")
+          PY
+          python3 ci/application_dependency_candidate.py seed --evidence "$d"
+          PYTHONPATH=ci python3 "$d/verify-lock-identity.py"
+          cp "$d/qualified-graph-identity.json" "$d/preflight-graph-identity.json"
+      - name: Audit preservation of previously qualified PR105 dependency changes
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r8"
+          mkdir -p "$d/common" "$d/pr105"
+          git archive 2b5fedd9bcf3f99708993e24360c88d0ab38849a | tar -x -C "$d/common"
+          git archive d93936227eb10863ac9428a4fba0fcd13c0d92b3 | tar -x -C "$d/pr105"
+          PYTHONPATH=ci python3 - <<'PY'
+          import collections
+          import json
+          import os
+          from pathlib import Path
+          from gradle_dependency_scope import inventory
+
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r8"
+          common = inventory(d / "common")
+          pr105 = inventory(d / "pr105")
+          integrated = inventory(Path("."))
+          changes = []
+          violations = []
+          for k in sorted(common.keys() | pr105.keys()):
+              original, qualified, candidate = common.get(k), pr105.get(k), integrated.get(k)
+              if original == qualified:
+                  continue
+              coordinate = k[1]
+              if candidate == qualified:
+                  disposition = "preserved"
+              elif (coordinate, qualified, candidate) == ("org.apache.httpcomponents:httpclient", "4.5.13", "4.5.14"):
+                  disposition = "qualified_upgrade"
+              else:
+                  disposition = "review_required"
+              row = {"lockfile": k[0], "component": coordinate, "configuration": k[2],
+                     "common": original, "pr105": qualified, "integrated": candidate,
+                     "disposition": disposition}
+              changes.append(row)
+              if disposition == "review_required":
+                  violations.append(row)
+          report = {"counts": dict(collections.Counter(r["disposition"] for r in changes)),
+                    "changes": changes, "violations": violations}
+          (d / "pr105-preservation.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report["counts"], sort_keys=True))
+          # Exact reviewed carry-forward from artifact 16646506340.
+          import hashlib
+          from application_dependency_candidate import approved_changes, targets
+          from gradle_dependency_scope import scope
+          r7 = Path(os.environ["RUNNER_TEMP"]) / "c06-r7"
+          baseline = {tuple(row[:3]): row[3] for row in json.loads((r7 / "baseline.json").read_text())}
+          allowed = {
+              ("com.google.errorprone:error_prone_annotations", "2.23.0", "2.50.0"): 160,
+              ("com.google.errorprone:error_prone_annotations", "2.28.0", "2.50.0"): 360,
+              ("com.google.errorprone:error_prone_annotations", "2.30.0", "2.50.0"): 40,
+              ("com.google.errorprone:error_prone_annotations", "2.47.0", "2.50.0"): 107,
+              ("com.google.j2objc:j2objc-annotations", "2.8", "3.1"): 160,
+              ("com.google.j2objc:j2objc-annotations", "3.0.0", "3.1"): 400,
+              ("org.jspecify:jspecify", "1.0.0", "1.0.1"): 107,
+          }
+          overlay = [[r["lockfile"], r["component"], r["configuration"], r["integrated"], r["pr105"]]
+                     for r in violations]
+          counts = collections.Counter(tuple(row[1:2] + row[3:]) for row in overlay)
+          assert dict(counts) == allowed and len(overlay) == 1334
+          assert report["counts"] == {"preserved": 3877, "qualified_upgrade": 80, "review_required": 1334}
+          keys = {tuple(row[:3]) for row in overlay}
+          assert len(keys) == 1334 and not keys.intersection(approved_changes(baseline))
+          configs = {(m, c) for m, _, c in keys}
+          assert len(configs) == 667 and configs <= {(m, c) for m, _, c in targets(baseline)}
+          assert len({m for m, _, _ in keys}) == 43 and all(scope(c) == "host_tool" for _, _, c in keys)
+          payload = (json.dumps(overlay, separators=(",", ":")) + "\n").encode()
+          assert hashlib.sha256(payload).hexdigest() == "1f96b103fa4dede33a893ac94365459cd5825cf8070c091421cb8574db30d9e6"
+          (d / "reviewed-overlay.json").write_bytes(payload)
+          print("Exact reviewed host annotation overlay: 1334 entries, 667 configurations")
+          PY
+          cat > "$RUNNER_TEMP/c06-r8/overlay.py" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          from application_dependency_candidate import approved_changes, compare, seed_locks
+          from gradle_dependency_scope import inventory
+
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r8"
+          r7 = d.parent / "c06-r7"
+          root = Path(".")
+          rows = json.loads((d / "reviewed-overlay.json").read_text())
+          overlay = {tuple(row[:3]): row[4] for row in rows}
+          baseline = {tuple(row[:3]): row[3] for row in json.loads((r7 / "baseline.json").read_text())}
+          approved = approved_changes(baseline)
+          assert len(overlay) == 1334 and not overlay.keys() & approved.keys()
+          if sys.argv[1] == "seed":
+              current = inventory(root)
+              assert all(current.get(tuple(row[:3])) == row[3] for row in rows)
+              seed_locks(root, current, overlay)
+          elif sys.argv[1] == "verify":
+              result = compare(baseline, inventory(root), {**approved, **overlay})
+              (d / "integrated-comparison.json").write_text(json.dumps(result, indent=2) + "\n")
+              assert result["expected_changes"] == result["actual_changes"] == 4894
+              assert not result["violations"], result["violations"][:20]
+              pr105 = inventory(d / "pr105")
+              common = inventory(d / "common")
+              actual = inventory(root)
+              for key in common.keys() | pr105.keys():
+                  if common.get(key) != pr105.get(key):
+                      assert actual.get(key) == pr105.get(key) or (
+                          key[1], pr105.get(key), actual.get(key)
+                      ) == ("org.apache.httpcomponents:httpclient", "4.5.13", "4.5.14"), key
+              print("4,894 exact changes; all prior PR105 entries preserved or explicitly superseded")
+              Path("build.gradle.kts").write_text((r7 / "candidate-build.gradle.kts").read_text())
+          else:
+              raise SystemExit("Unknown overlay mode")
+          PY
+          PYTHONPATH=ci python3 "$RUNNER_TEMP/c06-r8/overlay.py" seed
+          PYTHONPATH=ci python3 "$RUNNER_TEMP/c06-r7/verify-lock-identity.py" integrated
+          PYTHONPATH=ci python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          rows = json.loads((Path(os.environ["RUNNER_TEMP"]) / "c06-r8/reviewed-overlay.json").read_text())
+          policy = Path("config/c06-r7-targets.tsv")
+          with policy.open("a") as out:
+              for module, coordinate, config, old, new in rows:
+                  out.write("\t".join((module, config, coordinate, new)) + "\n")
+          PY
+      - name: Restore baseline lockfiles for strict resolution
+        run: git restore -- ':(glob)**/gradle.lockfile'
+      - name: Install Java 21 for Checkstyle worker
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install locked project SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Restore compatible locked dependency cache
+        id: r8-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: c06-r8-v2-${{ runner.os }}-77bf4e9-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            c06-r8-v2-${{ runner.os }}-77bf4e9-
+            u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Select same repository as qualified connected runs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
+      - name: Resolve exact seeded application configurations with strict Gradle locking
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r7"
+          chmod +x gradlew
+          for attempt in 1 2 3 4 5; do
+            log="$d/resolve-$attempt.log"
+            status=0
+            python3 ci/application_dependency_candidate.py seed --evidence "$d"
+            PYTHONPATH=ci python3 "$RUNNER_TEMP/c06-r8/overlay.py" seed
+            PYTHONPATH=ci python3 "$d/verify-lock-identity.py" integrated
+            ./gradlew resolveC06R7ApplicationLocks --continue --console=plain --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
+            report_status=0
+            python3 ci/application_dependency_candidate.py report --evidence "$d" --log "$log" || report_status=$?
+            cp "$d/graph-report.json" "$d/graph-report-$attempt.json"
+            if [ "$report_status" != 0 ] && [ "$status" = 0 ]; then status="$report_status"; fi
+            if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
+              break
+            fi
+            if [ "$attempt" = 5 ] || ! grep -Eq 'HTTP Status: 429|status code 429' "$log" "$d/graph-report.json" || grep -q 'Dependency lock state out of date' "$d/graph-report.json"; then
+              exit 1
+            fi
+            git restore -- ':(glob)**/gradle.lockfile'
+            sleep "$((attempt * 60))"
+          done
+          PYTHONPATH=ci python3 "$RUNNER_TEMP/c06-r8/overlay.py" verify
+          git add -N config/c06-r7-targets.tsv
+          git diff --binary -- build.gradle.kts gradle/libs.versions.toml config/c06-r7-targets.tsv ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
+          test -s "$d/candidate.patch"
+          # A raw diff can vary with Git object-name abbreviation and checkout history.
+          # Compare exact bytes of the reviewed integrated lockfile graph.
+          sha256sum "$d/candidate.patch" > "$d/regenerated-patch.sha256"
+          PYTHONPATH=ci python3 "$d/verify-lock-identity.py" integrated
+          git diff --binary -- ':(glob)**/gradle.lockfile' > "$d/qualified-locks.patch"
+          test -s "$d/qualified-locks.patch"
+      - name: Save strictly resolved dependency cache for subsequent attempts
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: ${{ steps.r8-cache.outputs.cache-primary-key }}
+      - name: Retain reconciled integrated patch
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r8"
+          git diff --binary HEAD -- build.gradle.kts gradle/libs.versions.toml config/c06-r7-targets.tsv ':(glob)**/gradle.lockfile' collect_app/src/ > "$d/integrated.patch"
+          test -s "$d/integrated.patch"
+          sha256sum "$d/integrated.patch" > "$d/integrated.patch.sha256"
+      - name: Retain candidate patch
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r7-generated-application-candidate
+          path: ${{ runner.temp }}/c06-r7/candidate.patch
+          if-no-files-found: error
+          retention-days: 14
+      - name: Acquire unchanged locked Robolectric runtime with strict retry
+        run: bash ci/c06-acquire-contract-runtime.sh "$RUNNER_TEMP/c06-r7"
+      - name: Test record-work contracts and compile default APKs
+        run: |
+          set -euo pipefail
+          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          python3 ci/verify_jackson_apk_notices.py --inventory-only | tee "$RUNNER_TEMP/c06-r7/jackson-notice-inventory.json"
+          ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Verify both original Jackson license notices in debug APK
+        run: python3 ci/verify_jackson_apk_notices.py debug
+      - name: Resolve actual UTP host artifacts and build all protected variants
+        run: bash ci/u08-prepare-connected-dependencies.sh
+      - name: Exercise upgraded Checkstyle and ktlint on application sources
+        run: ./gradlew :collect_app:checkstyle :collect_app:ktlintCheck --continue --no-daemon --stacktrace
+      - name: Compile minified release variants without production signing credentials
+        run: |
+          set -euo pipefail
+          ./gradlew :collect_app:assembleRelease :collect_app:assembleOdkCollectRelease :collect_app:assembleSelfSignedRelease --no-daemon --stacktrace
+      - name: Verify both original Jackson license notices in minified release APKs
+        run: python3 ci/verify_jackson_apk_notices.py release odkCollectRelease selfSignedRelease
+      - name: Verify opt-in amendment contract
+        run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Verify qualified lockfiles remain unchanged and stage security scan
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r7"
+          git diff --binary -- ':(glob)**/gradle.lockfile' | cmp "$d/qualified-locks.patch" -
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "c06-r7"
+          target = evidence / "scan-input" / "c06-r7-candidate-locks"
+          paths = subprocess.check_output(
+              ["git", "ls-files", "-z", "--", ":(glob)**/gradle.lockfile"]
+          ).decode().split("\0")
+          paths = sorted(p for p in paths if p)
+          if not paths:
+              raise SystemExit("No tracked Gradle lockfiles found")
+          inventory = {}
+          for name in paths:
+              source = Path(name)
+              if not source.is_file() or source.is_symlink() or source.stat().st_size == 0:
+                  raise SystemExit(f"Invalid lockfile: {name}")
+              destination = target / source
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(source, destination)
+              inventory[name] = hashlib.sha256(destination.read_bytes()).hexdigest()
+          (evidence / "candidate-lock-inventory.json").write_text(
+              json.dumps(inventory, indent=2, sort_keys=True) + "\n"
+          )
+          print(f"Staged {len(inventory)} qualified Gradle lockfiles")
+          PY
+      - name: Upload qualified lockfiles for mandatory security scan
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r7-qualified-lockfiles
+          path: ${{ runner.temp }}/c06-r7/scan-input
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain integrated candidate and merge evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r8-integration-evidence
+          path: |
+            ${{ runner.temp }}/c06-r8/*.patch
+            ${{ runner.temp }}/c06-r8/*.txt
+            ${{ runner.temp }}/c06-r8/*.log
+            ${{ runner.temp }}/c06-r8/*.json
+            ${{ runner.temp }}/c06-r8/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain classification and regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r7-scope-and-test-evidence
+          path: |
+            ${{ runner.temp }}/c06-r7/*.json
+            ${{ runner.temp }}/c06-r7/resolve-*.log
+            ${{ runner.temp }}/c06-r7/robolectric-*.log
+            collect_app/build/test-results
+            collect_app/build/reports/ktlint
+            collect_app/build/outputs/mapping/**/configuration.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  candidate-security:
+    name: Generated Gradle candidate vulnerability scan
+    needs: candidate
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@c7c7bcb0773cc4678a674ada03a66cc5c4325476 # v2.6.0
+    with:
+      ref: ${{ github.sha }}
+      download-artifact: c06-r7-qualified-lockfiles
+      scan-args: |
+        -r
+        ./c06-r7-candidate-locks/
+      upload-sarif: false
+      fail-on-vuln: true
+      runs-on: ubuntu-24.04

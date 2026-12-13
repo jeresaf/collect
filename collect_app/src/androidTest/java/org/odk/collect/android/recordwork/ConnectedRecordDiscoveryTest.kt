@@ -6,7 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
-import java.util.UUID
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
@@ -17,6 +16,7 @@ import org.odk.collect.shared.settings.Settings
 import java.net.URL
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
+import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -219,10 +219,8 @@ class ConnectedRecordDiscoveryTest {
             oldIntent.getStringExtra(RecordWorkPrepareActivity.EXTRA_PROJECT))
         assertEquals(original,
             oldIntent.getStringExtra(RecordWorkPrepareActivity.EXTRA_SOURCE))
-        assertFalse(oldIntent.getBooleanExtra(
-            RecordWorkPrepareActivity.EXTRA_SOURCE_CAN_AMEND, true))
-        assertTrue(currentIntent.getBooleanExtra(
-            RecordWorkPrepareActivity.EXTRA_SOURCE_CAN_AMEND, false))
+        assertFalse(oldIntent.getBooleanExtra(RecordWorkPrepareActivity.EXTRA_SOURCE_CAN_AMEND, true))
+        assertTrue(currentIntent.getBooleanExtra(RecordWorkPrepareActivity.EXTRA_SOURCE_CAN_AMEND, false))
         assertEquals(corrected,
             currentIntent.getStringExtra(RecordWorkPrepareActivity.EXTRA_SOURCE))
         assertFalse(oldIntent.hasExtra(RecordWorkPrepareActivity.EXTRA_WORK))
@@ -287,7 +285,6 @@ class ConnectedRecordDiscoveryTest {
         }
         assertTrue("Navigation must reject noncanonical server IDs", rejected)
     }
-
 
     /**
      * U06-T04D-03C1: genuine authorized READY follow-up work is independently

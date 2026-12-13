@@ -23,7 +23,7 @@ class HistoricalSchemaMappingTest {
     """.trimIndent()
 
     private fun xform(version: String, rootId: String = "household", fields: String,
-                      binds: String, body: String = "") = """
+        binds: String, body: String = "") = """
         <h:html xmlns:h="http://www.w3.org/1999/xhtml"
                 xmlns="http://www.w3.org/2002/xforms">
           <h:head><h:title>Synthetic mapping form</h:title>
@@ -244,12 +244,12 @@ class HistoricalSchemaMappingTest {
     }
 
     @Test fun hostileSourceDefinitionIsRejected() {
-        reject { plan(originalXForm = "<!DOCTYPE html [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
-            + sourceSchema) }
+        reject { plan(originalXForm = "<!DOCTYPE html [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>" +
+            sourceSchema) }
     }
 
     private fun plan(originalXForm: String? = sourceSchema, targetXForm: String = newerSchema,
-                     type: RecordWorkType = RecordWorkType.AMENDMENT) =
+        type: RecordWorkType = RecordWorkType.AMENDMENT) =
         HistoricalSchemaMappingEngine.plan(
             workId, sourceId, targetId, type, submitted,
             originalXForm, targetXForm, "household", "2"

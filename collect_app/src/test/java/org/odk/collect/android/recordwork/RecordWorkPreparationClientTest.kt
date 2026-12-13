@@ -18,7 +18,6 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.charset.StandardCharsets
 
 @RunWith(RobolectricTestRunner::class)
@@ -308,11 +307,14 @@ class RecordWorkPreparationClientTest {
             }
         ) {
             requests++
-            val response = if (requests == 1) verifiedTransferResponse()
-                else org.json.JSONObject(verifiedTransferResponse()).put(
+            val response = if (requests == 1) {
+                verifiedTransferResponse()
+            } else {
+                org.json.JSONObject(verifiedTransferResponse()).put(
                     "sourceXml", org.json.JSONObject(verifiedTransferResponse())
                         .getString("sourceXml").replace("SENSITIVE_PERSONAL_VALUE", "changed")
                 ).toString()
+            }
             connection(200, response).first
         }
         val prepared = client.prepare(
@@ -343,7 +345,7 @@ class RecordWorkPreparationClientTest {
                 <input ref="/data/name"><label>Name</label></input>
               </h:body>
             </h:html>
-        """.trimIndent()
+            """.trimIndent()
         val response = org.json.JSONObject(prepareJson(required = true))
         response.getJSONObject("work").put(
             "sourceInstanceId", "uuid:9e1e9e90-5cc8-4e65-a5d0-acb5bdc1500d"
@@ -417,9 +419,11 @@ class RecordWorkPreparationClientTest {
             getJSONObject("work").put("workType", "FOLLOW_UP")
                 .put("sourceInstanceId", "uuid:9e1e9e90-5cc8-4e65-a5d0-acb5bdc1500d")
                 .put("visitKey", "household-visit-2")
-            if (newAnswer) put("sourceXml",
-                getString("sourceXml").replace("SENSITIVE_PERSONAL_VALUE",
-                    "NEW_UNREVIEWED_VALUE"))
+            if (newAnswer) {
+                put("sourceXml",
+                    getString("sourceXml").replace("SENSITIVE_PERSONAL_VALUE",
+                        "NEW_UNREVIEWED_VALUE"))
+            }
         }.toString()
         val client = RecordWorkPreparationClient(
             settings,

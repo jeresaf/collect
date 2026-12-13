@@ -12,10 +12,11 @@ import org.junit.rules.TemporaryFolder
 /** Synthetic XForms only; never reads or stores actual household answers. */
 class NativeTypedMappingProbeTest {
     @get:Rule val disk = TemporaryFolder()
+
     @Before fun register() { XFormsModule().registerModule() }
 
     private fun form(version: String, kind: String = "int",
-                     answer: String = "age") = """
+        answer: String = "age") = """
         <h:html xmlns:h="http://www.w3.org/1999/xhtml"
                 xmlns="http://www.w3.org/2002/xforms">
           <h:head><h:title>Test</h:title><model><instance>
@@ -23,7 +24,7 @@ class NativeTypedMappingProbeTest {
           </instance><bind nodeset="/data/$answer" type="$kind"/></model></h:head>
           <h:body><input ref="/data/$answer"><label>Question</label></input></h:body>
         </h:html>
-    """.trimIndent()
+            """.trimIndent()
 
     private fun plan(source: String, target: String, work: RecordWorkType =
         RecordWorkType.AMENDMENT): HistoricalMappingPlan =
@@ -62,15 +63,13 @@ class NativeTypedMappingProbeTest {
         val old = form("1")
         val target = form("2")
         rejects {
-            NativeTypedMappingProbe(disk.root).inspect(
-                plan(old, target), old.replace("Test", "Changed"), target)
+            NativeTypedMappingProbe(disk.root).inspect(plan(old, target), old.replace("Test", "Changed"), target)
         }
     }
 
     @Test fun unsafeCalculatedBindFailsClosed() {
         val old = form("1")
-        val target = form("2").replace(
-            """type="int" """.trim(), """type="int" calculate="2+2" """.trim())
+        val target = form("2").replace("""type="int" """.trim(), """type="int" calculate="2+2" """.trim())
         rejects { probe(old, target) }
     }
 
@@ -78,8 +77,7 @@ class NativeTypedMappingProbeTest {
         val old = form("1")
         val target = form("2")
         rejects {
-            NativeTypedMappingProbe(disk.root).inspect(
-                plan(old, target, RecordWorkType.FOLLOW_UP), old, target)
+            NativeTypedMappingProbe(disk.root).inspect(plan(old, target, RecordWorkType.FOLLOW_UP), old, target)
         }
     }
 

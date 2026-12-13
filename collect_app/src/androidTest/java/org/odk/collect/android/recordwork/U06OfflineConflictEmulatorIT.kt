@@ -2,8 +2,6 @@ package org.odk.collect.android.recordwork
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.io.File
-import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -12,6 +10,8 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
 
 /**
  * Runs on an actual Android 35 emulator with Android Keystore and no-backup
@@ -121,8 +121,7 @@ class U06OfflineConflictEmulatorIT {
 
         val otherActor = "b".repeat(64)
         var refused = false
-        try { vault.read(project, workId, otherActor) }
-        catch (_: IllegalArgumentException) { refused = true }
+        try { vault.read(project, workId, otherActor) } catch (_: IllegalArgumentException) { refused = true }
         assertTrue("Cross-enumerator binding must not be readable", refused)
         assertArrayEquals(priorBytes, encryptedFile.readBytes())
     }
@@ -162,8 +161,7 @@ class U06OfflineConflictEmulatorIT {
             sourceFormId = "household",
             sourceVersion = "1.0", targetFormId = "household",
             targetVersion = "2.0",
-            candidates = listOf(TargetFieldCandidate(
-                field, null, setOf(MappingRisk.EXPLICIT_REVIEW_REQUIRED), false)),
+            candidates = listOf(TargetFieldCandidate(field, null, setOf(MappingRisk.EXPLICIT_REVIEW_REQUIRED), false)),
             removedSourcePaths = emptySet(),
             globalRisks = setOf(MappingRisk.EXPLICIT_REVIEW_REQUIRED)
         )

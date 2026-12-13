@@ -11,8 +11,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import org.odk.collect.android.R
 import org.odk.collect.android.BuildConfig
+import org.odk.collect.android.R
 import org.odk.collect.android.injection.DaggerUtils
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
@@ -99,8 +99,11 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
             val store = boundStore()
             val local = runCatching { store.inspectStoredReceipt(b) }.getOrNull()
             val receipt = if (local != null) runCatching { store.reopenReceipt(b) }.getOrNull() else null
-            val current = if (BuildConfig.PROTECTED_BOUND_SUBMISSIONS && receipt == null && local == null)
-                runCatching { store.inspect(b) }.getOrNull() else null
+            val current = if (BuildConfig.PROTECTED_BOUND_SUBMISSIONS && receipt == null && local == null) {
+                runCatching { store.inspect(b) }.getOrNull()
+            } else {
+                null
+            }
             return Display(b, emptyMap(), 0, null, null, submissionAttempted = true,
                 receipt = receipt, boundAttempt = true, boundStatus = current,
                 localReceiptRetained = BuildConfig.PROTECTED_BOUND_SUBMISSIONS && local != null && receipt == null)
@@ -134,7 +137,9 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
         val packageSha = if (finalization == ProtectedCommittedDraftStore.FinalizationState.FINALIZED) {
             checkpoints().reopenFinalizedPackage(project, b, requireNotNull(committed).generation)
                 .evidence.packaged.packageSha256
-        } else null
+        } else {
+            null
+        }
         submittedDisplay(b)?.let { return it }
         return Display(b, session.schema.directTextPaths.associateWith { values[it].orEmpty() },
             count, committed, finalization, packageSha256 = packageSha)
@@ -211,8 +216,11 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
             button(R.string.private_submission_refresh) { perform { load() } }
             return
         }
-        status.text = if (state.committed == null) getString(R.string.private_combined_no_checkpoint)
-            else getString(R.string.private_combined_checkpoint, state.committed.generation)
+        status.text = if (state.committed == null) {
+            getString(R.string.private_combined_no_checkpoint)
+        } else {
+            getString(R.string.private_combined_checkpoint, state.committed.generation)
+        }
         for ((path, value) in state.values) {
             content.addView(TextView(this).apply { text = path })
             fields[path] = EditText(this).apply {
@@ -231,12 +239,14 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
             }
         }
         button(R.string.mapping_open_private_image_intake) {
-            if (requireSaved(state)) startActivity(
-                QuarantinedImageIntakeActivity.intentFor(this, project, work))
+            if (requireSaved(state)) {
+                startActivity(QuarantinedImageIntakeActivity.intentFor(this, project, work))
+            }
         }
         button(R.string.mapping_open_private_repeats) {
-            if (requireSaved(state)) startActivity(
-                QuarantinedRepeatRowsActivity.intentFor(this, project, work, true))
+            if (requireSaved(state)) {
+                startActivity(QuarantinedRepeatRowsActivity.intentFor(this, project, work, true))
+            }
         }
         content.addView(TextView(this).apply {
             text = getString(R.string.private_combined_rows, state.activeRows)
@@ -290,7 +300,9 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
                         if (result.isSuccess) {
                             require(reopened.finalization == ProtectedCommittedDraftStore.FinalizationState.FINALIZED)
                             reopened
-                        } else reopened.copy(eligibilityChecked = false)
+                        } else {
+                            reopened.copy(eligibilityChecked = false)
+                        }
                     }
                 }.show()
         }.isEnabled = state.finalization == ProtectedCommittedDraftStore.FinalizationState.NOT_FINALIZED
@@ -312,16 +324,25 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
         if (state.submissionCheckFailed) {
             content.addView(TextView(this).apply { setText(R.string.private_submission_check_failed) })
         }
-        button(if (BuildConfig.PROTECTED_BOUND_SUBMISSIONS) R.string.private_bound_prepare
-            else R.string.private_submission_action) {
+        button(if (BuildConfig.PROTECTED_BOUND_SUBMISSIONS) {
+            R.string.private_bound_prepare
+        } else {
+            R.string.private_submission_action
+        }) {
             if (!requireSaved(state) || display !== state) return@button
             val generation = state.committed?.generation ?: return@button
             val sha = state.packageSha256 ?: return@button
             AlertDialog.Builder(this)
-                .setTitle(if (BuildConfig.PROTECTED_BOUND_SUBMISSIONS) R.string.private_bound_prepare
-                    else R.string.private_submission_action)
-                .setMessage(if (BuildConfig.PROTECTED_BOUND_SUBMISSIONS) R.string.private_bound_prepare_confirm
-                    else R.string.private_submission_confirm)
+                .setTitle(if (BuildConfig.PROTECTED_BOUND_SUBMISSIONS) {
+                    R.string.private_bound_prepare
+                } else {
+                    R.string.private_submission_action
+                })
+                .setMessage(if (BuildConfig.PROTECTED_BOUND_SUBMISSIONS) {
+                    R.string.private_bound_prepare_confirm
+                } else {
+                    R.string.private_submission_confirm
+                })
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
                     if (display === state && requireSaved(state)) {
@@ -370,9 +391,11 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
         }.getOrDefault(false)
         when (current?.state) {
             RemoteProtectedAttemptState.BOUND_EXACT_CONTENT_ADMISSIBLE -> {
-                if (canAttempt) boundAction(state, R.string.private_bound_send, R.string.private_bound_send_confirm) {
-                    val sender = ProtectedMultipartSubmission(cacheDir, noBackupFilesDir, settings)
-                    sender.sendBoundAndAcknowledge(state.binding, current.attemptId, current.wireSha256)
+                if (canAttempt) {
+                    boundAction(state, R.string.private_bound_send, R.string.private_bound_send_confirm) {
+                        val sender = ProtectedMultipartSubmission(cacheDir, noBackupFilesDir, settings)
+                        sender.sendBoundAndAcknowledge(state.binding, current.attemptId, current.wireSha256)
+                    }
                 }
             }
             RemoteProtectedAttemptState.COMPLETED_VERIFIED ->
@@ -380,8 +403,10 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
                     boundStore().recoverReceipt(state.binding)
                 }
             RemoteProtectedAttemptState.RESERVED_UNBOUND, null -> {
-                if (canAttempt) boundAction(state, R.string.private_bound_resume, R.string.private_bound_resume_confirm) {
-                    boundStore().resumePreparation(state.binding)
+                if (canAttempt) {
+                    boundAction(state, R.string.private_bound_resume, R.string.private_bound_resume_confirm) {
+                        boundStore().resumePreparation(state.binding)
+                    }
                 }
             }
         }
@@ -395,16 +420,20 @@ class QuarantinedCombinedDraftActivity : LocalizedActivity() {
                 .setMessage(confirmation)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
-                    if (display === state) perform(R.string.private_submission_sending) {
-                        require(binding() == state.binding)
-                        val outcome = runCatching(action)
-                        load().copy(submissionCheckFailed = outcome.isFailure)
+                    if (display === state) {
+                        perform(R.string.private_submission_sending) {
+                            require(binding() == state.binding)
+                            val outcome = runCatching(action)
+                            load().copy(submissionCheckFailed = outcome.isFailure)
+                        }
                     }
                 }.show()
         }
-        if (state.submissionCheckFailed) content.addView(TextView(this).apply {
-            setText(R.string.private_submission_check_failed)
-        })
+        if (state.submissionCheckFailed) {
+            content.addView(TextView(this).apply {
+                setText(R.string.private_submission_check_failed)
+            })
+        }
     }
 
     override fun onStop() {

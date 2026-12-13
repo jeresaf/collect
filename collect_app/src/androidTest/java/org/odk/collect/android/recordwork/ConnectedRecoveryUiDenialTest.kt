@@ -71,7 +71,6 @@ class ConnectedRecoveryUiDenialTest {
         }
     }
 
-
     /**
      * A deep link or restored intent claiming that a historical record is
      * amendable must not override the active project binding. Test both a

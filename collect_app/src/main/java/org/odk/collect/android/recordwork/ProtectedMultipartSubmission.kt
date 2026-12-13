@@ -2,9 +2,9 @@ package org.odk.collect.android.recordwork
 
 import android.util.Base64
 import android.util.Xml
-import org.xmlpull.v1.XmlPullParser
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
+import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.File
@@ -54,7 +54,7 @@ internal class ProtectedMultipartSubmission(
                     password.none { it == '\n' || it == '\r' } &&
                     paths.submission() == admission.endpoint &&
                     QuarantinedWorkDraftVault.sha256(projectId + "\n" + paths.records() + "\n" + user) ==
-                        admission.actorContextSha256) { "Submission account or endpoint changed" }
+                    admission.actorContextSha256) { "Submission account or endpoint changed" }
                 val parts = decode(canonical, binding, generation, persisted.evidence.packaged)
                 try {
                     val boundary = "dc" + UUID.randomUUID().toString().replace("-", "")
@@ -98,7 +98,7 @@ internal class ProtectedMultipartSubmission(
      * fresh authoritative status are mandatory; no READY-only fallback.
      * A completed attempt must recover a receipt, not send another POST. */
     fun sendBound(binding: QuarantinedWorkDraft, expectedAttemptId: String,
-                  expectedWireSha256: String): ProtectedTransportResult =
+        expectedWireSha256: String): ProtectedTransportResult =
         ProtectedBoundAttemptStore(scratch, root, settings)
             .withAdmittedContent(binding, expectedAttemptId, expectedWireSha256) { admitted, local, canonical ->
                 val values = settings.getUnprotectedSettings(binding.projectId)
@@ -108,7 +108,7 @@ internal class ProtectedMultipartSubmission(
                 require(user.isNotBlank() && password.isNotBlank() &&
                     user.none { it == ':' || it.isISOControl() } && password.none { it.isISOControl() } &&
                     QuarantinedWorkDraftVault.sha256(binding.projectId + "\n" + paths.records() + "\n" + user) ==
-                        binding.actorContextSha256)
+                    binding.actorContextSha256)
                 val parts = mutableListOf<Part>()
                 try {
                     // Validate the entire authenticated envelope before sending.
@@ -137,7 +137,7 @@ internal class ProtectedMultipartSubmission(
             }
 
     fun sendBoundAndAcknowledge(binding: QuarantinedWorkDraft, expectedAttemptId: String,
-                                expectedWireSha256: String): ProtectedSubmittedReceipt {
+        expectedWireSha256: String): ProtectedSubmittedReceipt {
         val result = sendBound(binding, expectedAttemptId, expectedWireSha256)
         require(result.acknowledged && result.httpStatus == 201 && result.instanceId == binding.reservedInstanceId)
         return ProtectedBoundAttemptStore(scratch, root, settings).recoverReceipt(binding)
@@ -252,11 +252,12 @@ internal class ProtectedMultipartSubmission(
             conn.readTimeout = 30_000
             conn.requestMethod = "POST"
             conn.doOutput = true
-            conn.setRequestProperty("Authorization", "Basic " + Base64.encodeToString(
-                "$user:$password".toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            conn.setRequestProperty("Authorization", "Basic " + Base64.encodeToString("$user:$password".toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             conn.setRequestProperty(RecordWorkCompletionGate.WORK_ITEM_HEADER, workId)
-            if (attemptId != null) conn.setRequestProperty("X-DataCollector-Attempt-Id",
-                ProtectedWireCommitment.uuid(attemptId))
+            if (attemptId != null) {
+                conn.setRequestProperty("X-DataCollector-Attempt-Id",
+                    ProtectedWireCommitment.uuid(attemptId))
+            }
             conn.setRequestProperty("X-OpenRosa-Version", "1.0")
             conn.setRequestProperty("Cache-Control", "no-store")
             conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")

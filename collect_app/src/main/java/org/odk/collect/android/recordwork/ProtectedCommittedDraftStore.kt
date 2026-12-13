@@ -44,6 +44,10 @@ internal class ProtectedCommittedDraftStore(
 
     private data class Pointer(val generation: String, val inventoryDigest: String)
 
+    private fun requireCanonicalGeneration(id: String) {
+        require(UUID.fromString(id).toString() == id)
+    }
+
     fun commit(
         projectId: String, binding: QuarantinedWorkDraft, expectedGeneration: String?
     ): ProtectedCommittedDraft {
@@ -107,11 +111,13 @@ internal class ProtectedCommittedDraftStore(
             }
             return ProtectedCommittedDraft(id, evidence)
         } finally {
-            if (owned) synchronized(lock) {
-                activeCandidates.remove(candidate.absolutePath)
-                if (!published) {
-                    removeCandidateTree(binding, candidate)
-                    check(candidateMarker(area, id).delete())
+            if (owned) {
+                synchronized(lock) {
+                    activeCandidates.remove(candidate.absolutePath)
+                    if (!published) {
+                        removeCandidateTree(binding, candidate)
+                        check(candidateMarker(area, id).delete())
+                    }
                 }
             }
         }
@@ -247,8 +253,10 @@ internal class ProtectedCommittedDraftStore(
                     current.inventoryDigest)
                 val ciphertextDigest = persistence.verifyOrCreate(bytes, allowCreate)
                 val persisted = ProtectedPersistedPackage(evidence, ciphertextDigest)
-                if (consume != null) persistence.withVerifiedContent(bytes, ciphertextDigest) {
-                    consume(persisted, it)
+                if (consume != null) {
+                    persistence.withVerifiedContent(bytes, ciphertextDigest) {
+                        consume(persisted, it)
+                    }
                 }
                 persisted
             }
@@ -265,8 +273,8 @@ internal class ProtectedCommittedDraftStore(
     /** Attempted package recovery is strictly read-only. No editor/native
      * session, READY authorization, generation creation or repair. */
     internal fun attemptedPackageEvidence(binding: QuarantinedWorkDraft,
-                                          attempt: ProtectedSubmittedReceipt,
-                                          consume: ((ByteArray) -> Unit)? = null): ProtectedAttemptedPackageEvidence =
+        attempt: ProtectedSubmittedReceipt,
+        consume: ((ByteArray) -> Unit)? = null): ProtectedAttemptedPackageEvidence =
         synchronized(lock) {
             require(ProtectedSubmissionAttemptGuard.hasAttempt(root, binding))
             require(QuarantinedWorkDraftVault(root).read(binding.projectId, binding.workId,
@@ -315,7 +323,7 @@ internal class ProtectedCommittedDraftStore(
     }
 
     private fun candidateMarker(area: File, id: String): File {
-        require(UUID.fromString(id).toString() == id)
+        requireCanonicalGeneration(id)
         return File(area, ".candidate-" + id + ".aesgcm")
     }
 
@@ -347,8 +355,7 @@ internal class ProtectedCommittedDraftStore(
             val candidate = File(area, id)
             if (id != current?.generation && candidate.absolutePath in activeCandidates) continue
             val clear = cipher.open(marker.readBytes(), markerAad(b, id))
-            try { require(String(clear, Charsets.UTF_8) == id) }
-            finally { clear.fill(0) }
+            try { require(String(clear, Charsets.UTF_8) == id) } finally { clear.fill(0) }
             if (id != current?.generation) removeCandidateTree(b, candidate)
             check(marker.delete()) { "Abandoned generation marker could not be removed" }
         }
@@ -373,8 +380,8 @@ internal class ProtectedCommittedDraftStore(
         require(nodes.size <= MAX_FILES + 4)
         for (node in nodes) {
             require(!java.nio.file.Files.isSymbolicLink(node.toPath()) &&
-                (node in expectedDirs && node.isDirectory ||
-                    node.parentFile == leafDir && node.isFile && ALLOWED.matches(node.name)))
+                ((node in expectedDirs && node.isDirectory) ||
+                    (node.parentFile == leafDir && node.isFile && ALLOWED.matches(node.name))))
         }
         check(candidate.deleteRecursively()) { "Unable to remove abandoned generation" }
     }
@@ -389,8 +396,7 @@ internal class ProtectedCommittedDraftStore(
 
     private fun checkBinding(binding: QuarantinedWorkDraft) {
         ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
-        require(QuarantinedWorkDraftVault(root).read(
-            binding.projectId, binding.workId, binding.actorContextSha256) == binding)
+        require(QuarantinedWorkDraftVault(root).read(binding.projectId, binding.workId, binding.actorContextSha256) == binding)
     }
 
     private fun area(binding: QuarantinedWorkDraft): File {
@@ -429,7 +435,7 @@ internal class ProtectedCommittedDraftStore(
         })
 
     private fun verifiedGeneration(b: QuarantinedWorkDraft, area: File, p: Pointer) {
-        require(UUID.fromString(p.generation).toString() == p.generation)
+        requireCanonicalGeneration(p.generation)
         val dir = File(area, p.generation)
         require(dir.isDirectory && dir.canonicalFile == dir.absoluteFile)
         require(inventoryDigest(inventory(work(dir, b))) == p.inventoryDigest) {
@@ -445,8 +451,9 @@ internal class ProtectedCommittedDraftStore(
         val clear = cipher.open(file.readBytes(), aad(b))
         try {
             val parts = String(clear, Charsets.UTF_8).split("\n")
-            require(parts.size == 2 && UUID.fromString(parts[0]).toString() == parts[0] &&
-                parts[1].matches(Regex("[0-9a-f]{64}")))
+            require(parts.size == 2)
+            requireCanonicalGeneration(parts[0])
+            require(parts[1].matches(INVENTORY_DIGEST_PATTERN))
             return Pointer(parts[0], parts[1])
         } finally { clear.fill(0) }
     }
@@ -478,6 +485,7 @@ internal class ProtectedCommittedDraftStore(
         private const val MAX_FILES = 256
         private const val MAX_BYTES = 64L * 1024 * 1024
         private const val MAX_GENERATIONS = 8
+        private val INVENTORY_DIGEST_PATTERN = Regex("[0-9a-f]{64}")
         private val ALLOWED = Regex(
             """binding\.properties|mapping-approval\.aesgcm|private-answers\.aesgcm|repeat-row-identities\.aesgcm|image-[0-9a-f]{32}\.aesgcm|repeat-answer-[0-9a-f-]{36}\.aesgcm|repeat-image-[0-9a-f-]{36}-[0-9a-f]{32}\.aesgcm"""
         )

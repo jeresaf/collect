@@ -41,85 +41,20 @@ jobs:
           git diff --cached --check
           git diff --binary HEAD -- collect_app/src/ > "$d/integrated-source.patch"
           test -s "$d/integrated-source.patch"
-      - name: Install Java 21 for Checkstyle worker
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v4
-      - name: Install locked project SDK
-        run: |
-          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
-          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
-            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
-          fi
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-disabled: true
-      - name: Restore compatible locked dependency cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            !~/.gradle/caches/modules-2/**/*.lock
-            !~/.gradle/caches/modules-2/**/gc.properties
-          key: u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-c06-r7-${{ github.run_id }}
-          restore-keys: |
-            u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
-            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
       - name: Prepare targeted application candidate and baseline inventory
         run: python3 ci/application_dependency_candidate.py prepare --evidence "$RUNNER_TEMP/c06-r7"
-      - name: Select same repository as qualified connected runs
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("build.gradle.kts")
-          s = p.read_text()
-          assert s.count("mavenCentral()") == 2
-          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
-          PY
-      - name: Resolve exact seeded application configurations with strict Gradle locking
+      - name: Verify seeded candidate identity before network dependency acquisition
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/c06-r7"
-          chmod +x gradlew
-          for attempt in 1 2 3; do
-            log="$d/resolve-$attempt.log"
-            status=0
-            python3 ci/application_dependency_candidate.py seed --evidence "$d"
-            ./gradlew resolveC06R7ApplicationLocks --continue --console=plain --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
-            report_status=0
-            python3 ci/application_dependency_candidate.py report --evidence "$d" --log "$log" || report_status=$?
-            cp "$d/graph-report.json" "$d/graph-report-$attempt.json"
-            if [ "$report_status" != 0 ] && [ "$status" = 0 ]; then status="$report_status"; fi
-            if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
-              break
-            fi
-            if [ "$attempt" = 3 ] || ! grep -Eq 'HTTP Status: 429|status code 429' "$log" "$d/graph-report.json" || grep -q 'Dependency lock state out of date' "$d/graph-report.json"; then
-              exit 1
-            fi
-            git restore -- ':(glob)**/gradle.lockfile'
-            sleep "$((attempt * 30))"
-          done
-          python3 ci/application_dependency_candidate.py verify --evidence "$d"
-          git add -N config/c06-r7-targets.tsv
-          git diff --binary -- build.gradle.kts gradle/libs.versions.toml config/c06-r7-targets.tsv ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
-          test -s "$d/candidate.patch"
-          # A raw diff can vary with Git object-name abbreviation and checkout history.
-          # Compare the exact bytes of every previously security-scanned lockfile instead.
-          sha256sum "$d/candidate.patch" > "$d/regenerated-patch.sha256"
-          PYTHONPATH=ci python3 - <<'PY'
+          cat > "$d/verify-lock-identity.py" <<'PY'
           import hashlib
           import json
           import os
           from pathlib import Path
           import subprocess
           from gradle_dependency_scope import inventory
-
+          
           d = Path(os.environ["RUNNER_TEMP"]) / "c06-r7"
           paths = sorted(p for p in subprocess.check_output(
               ["git", "ls-files", "-z", "--", ":(glob)**/gradle.lockfile"]
@@ -141,8 +76,9 @@ jobs:
           if actual != expected:
               raise SystemExit("Candidate differs from exact R7 qualified artifact 16646180024")
           PY
-          git diff --binary -- ':(glob)**/gradle.lockfile' > "$d/qualified-locks.patch"
-          test -s "$d/qualified-locks.patch"
+          python3 ci/application_dependency_candidate.py seed --evidence "$d"
+          PYTHONPATH=ci python3 "$d/verify-lock-identity.py"
+          cp "$d/qualified-graph-identity.json" "$d/preflight-graph-identity.json"
       - name: Audit preservation of previously qualified PR105 dependency changes
         run: |
           set -euo pipefail
@@ -188,6 +124,94 @@ jobs:
               print(json.dumps(violations[:30], indent=2))
               raise SystemExit("PR105 dependency differences require explicit reconciliation")
           PY
+      - name: Restore baseline lockfiles for strict resolution
+        run: git restore -- ':(glob)**/gradle.lockfile'
+      - name: Install Java 21 for Checkstyle worker
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install locked project SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Restore compatible locked dependency cache
+        id: r8-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: c06-r8-v1-${{ runner.os }}-77bf4e9-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            c06-r8-v1-${{ runner.os }}-77bf4e9-
+            u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Select same repository as qualified connected runs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle.kts")
+          s = p.read_text()
+          assert s.count("mavenCentral()") == 2
+          p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
+          PY
+      - name: Resolve exact seeded application configurations with strict Gradle locking
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r7"
+          chmod +x gradlew
+          for attempt in 1 2 3 4 5; do
+            log="$d/resolve-$attempt.log"
+            status=0
+            python3 ci/application_dependency_candidate.py seed --evidence "$d"
+            ./gradlew resolveC06R7ApplicationLocks --continue --console=plain --no-daemon --stacktrace 2>&1 | tee "$log" || status=$?
+            report_status=0
+            python3 ci/application_dependency_candidate.py report --evidence "$d" --log "$log" || report_status=$?
+            cp "$d/graph-report.json" "$d/graph-report-$attempt.json"
+            if [ "$report_status" != 0 ] && [ "$status" = 0 ]; then status="$report_status"; fi
+            if [ "$status" = 0 ] && ! grep -Eq 'FAILED|Could not resolve|HTTP Status: 429|status code 429' "$log"; then
+              break
+            fi
+            if [ "$attempt" = 5 ] || ! grep -Eq 'HTTP Status: 429|status code 429' "$log" "$d/graph-report.json" || grep -q 'Dependency lock state out of date' "$d/graph-report.json"; then
+              exit 1
+            fi
+            git restore -- ':(glob)**/gradle.lockfile'
+            sleep "$((attempt * 60))"
+          done
+          python3 ci/application_dependency_candidate.py verify --evidence "$d"
+          git add -N config/c06-r7-targets.tsv
+          git diff --binary -- build.gradle.kts gradle/libs.versions.toml config/c06-r7-targets.tsv ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
+          test -s "$d/candidate.patch"
+          # A raw diff can vary with Git object-name abbreviation and checkout history.
+          # Compare the exact bytes of every previously security-scanned lockfile instead.
+          sha256sum "$d/candidate.patch" > "$d/regenerated-patch.sha256"
+          PYTHONPATH=ci python3 "$d/verify-lock-identity.py"
+          git diff --binary -- ':(glob)**/gradle.lockfile' > "$d/qualified-locks.patch"
+          test -s "$d/qualified-locks.patch"
+      - name: Save strictly resolved dependency cache for subsequent attempts
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: ${{ steps.r8-cache.outputs.cache-primary-key }}
+      - name: Retain reconciled integrated patch
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r8"
           git diff --binary HEAD -- build.gradle.kts gradle/libs.versions.toml config/c06-r7-targets.tsv ':(glob)**/gradle.lockfile' collect_app/src/ > "$d/integrated.patch"
           test -s "$d/integrated.patch"
           sha256sum "$d/integrated.patch" > "$d/integrated.patch.sha256"

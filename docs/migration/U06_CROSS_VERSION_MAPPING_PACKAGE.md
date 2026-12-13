@@ -13,3 +13,6 @@ C06 reconciliation: integrate qualified Android development `f55adfe4b96d8191d6f
 
 
 Explicit envelope Android parity: canonical nested V1 identity and explicit manifest framing, fixed SHA-256 vector, Ed25519 signature verification under supplied trusted public key, independently sourced expected fingerprint/actor/key and current veto dependency. Evidence only: no endpoint or production trust provisioning, native draft import, finalization or upload integration. Platform provider compatibility must be qualified on Android; unavailable provider fails closed.
+
+
+Paired registry qualification: pin connected U06 branch to backend `4dc030899fb947fdc94593f75931af8d53ab0266` (823 H2 tests, PostgreSQL and security gates green). Add a fixed independently generated Ed25519 signature/SPKI device test to the existing connected instrumentation class list, preserving all previous tests. API 35 provider qualification is required; minSdk 26 provider availability is not inferred from API 35. The public key is synthetic, no private key retained. No production trust or historical-answer transfer.

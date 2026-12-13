@@ -26,6 +26,26 @@ buildscript {
 }
 
 allprojects {
+    // C06-R7: explicit audited module/configuration dependency targets.
+    val c06R7Module = project.file("gradle.lockfile").relativeTo(rootDir).invariantSeparatorsPath
+    val c06R7Targets = rootProject.file("config/c06-r7-targets.tsv").readLines()
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+        .map { it.split("\t") }
+        .filter { it[0] == c06R7Module }
+        .groupBy({ it[1] }, { it[2] to it[3] })
+        .mapValues { (_, entries) -> entries.toMap() }
+    configurations.configureEach {
+        val targets = c06R7Targets[name].orEmpty()
+        if (targets.isNotEmpty()) {
+            resolutionStrategy.eachDependency {
+                targets["${requested.group}:${requested.name}"]?.let {
+                    useVersion(it)
+                    because("C06-R7 audited application security candidate")
+                }
+            }
+        }
+    }
+
     // C06-R6: align audited host-tool configurations only.
     configurations.configureEach {
         val hostConfig = name

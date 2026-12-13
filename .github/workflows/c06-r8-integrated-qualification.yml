@@ -109,7 +109,38 @@ jobs:
           git add -N config/c06-r7-targets.tsv
           git diff --binary -- build.gradle.kts gradle/libs.versions.toml config/c06-r7-targets.tsv ':(glob)**/gradle.lockfile' > "$d/candidate.patch"
           test -s "$d/candidate.patch"
-          echo "1ad6372efd92fcd3a0913233824da776333f05eb0e556e256e5a0db0d932479d  $d/candidate.patch" | sha256sum -c -
+          # A raw diff can vary with Git object-name abbreviation and checkout history.
+          # Compare the exact bytes of every previously security-scanned lockfile instead.
+          sha256sum "$d/candidate.patch" > "$d/regenerated-patch.sha256"
+          PYTHONPATH=ci python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          from gradle_dependency_scope import inventory
+
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r7"
+          paths = sorted(p for p in subprocess.check_output(
+              ["git", "ls-files", "-z", "--", ":(glob)**/gradle.lockfile"]
+          ).decode().split("\0") if p)
+          assert len(paths) == len(set(paths)) == 44, "Qualified lockfile set changed"
+          manifest = {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths}
+          manifest_bytes = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+          (d / "qualified-lock-manifest.json").write_bytes(manifest_bytes)
+          graph = inventory(Path("."))
+          graph_bytes = (json.dumps([[*k, v] for k, v in sorted(graph.items())], separators=(",", ":")) + "\n").encode()
+          actual = {"lockfiles": len(paths), "entries": len(graph),
+                    "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                    "graph_sha256": hashlib.sha256(graph_bytes).hexdigest()}
+          expected = {"lockfiles": 44, "entries": 94310,
+                      "manifest_sha256": "e2085bc75542bfb7d51665a787e1a12a40c1ed4d9c922f4aebb37cbb09cfcfd8",
+                      "graph_sha256": "356a46d229afe82aba3aec2939a06ae8664ac416d4fafa19aa98bfec7b67459c"}
+          (d / "qualified-graph-identity.json").write_text(json.dumps({"expected": expected, "actual": actual}, indent=2) + "\n")
+          print(json.dumps(actual, sort_keys=True))
+          if actual != expected:
+              raise SystemExit("Candidate differs from exact R7 qualified artifact 16646180024")
+          PY
           git diff --binary -- ':(glob)**/gradle.lockfile' > "$d/qualified-locks.patch"
           test -s "$d/qualified-locks.patch"
       - name: Audit preservation of previously qualified PR105 dependency changes

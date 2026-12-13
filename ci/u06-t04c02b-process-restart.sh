@@ -5,6 +5,36 @@ set -euo pipefail
 APP_ID=org.jeresaf.datacollector.android
 CLASS=org.odk.collect.android.recordwork.ConnectedRestartDraftBoundaryTest
 
+# This script only provisions disposable CI emulators. Keep the screen awake
+# throughout long builds and prevent launching instrumentation during a
+# transient keyguard/window transition. Never bypass an Espresso assertion.
+if [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != 1 ]]; then
+  echo "::error::Connected CI requires an emulator"
+  exit 1
+fi
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 2147483647
+
+prepare_ui_device() {
+  local attempt power windows
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard
+  # Return to the real launcher before ActivityScenario starts the app.
+  adb shell input keyevent KEYCODE_HOME
+  for attempt in $(seq 1 30); do
+    power="$(adb shell dumpsys power)"
+    windows="$(adb shell dumpsys window)"
+    if grep -Eq 'mWakefulness=Awake([[:space:]]|$)' <<<"$power" &&
+       grep -Eq 'mCurrentFocus=Window\{' <<<"$windows"; then
+      echo "U06_DEVICE_READY: awake, focused window present"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "::error::Emulator did not reach an awake focused state"
+  return 1
+}
+
 # Acquire and compile before executing any stateful instrumentation. Retry
 # only recognized dependency-download throttling, never test failures.
 build_with_rate_limit_retry() {
@@ -143,9 +173,7 @@ do
   ui_output_file="/tmp/u06-ui-${method}.txt"
   adb shell am force-stop "$APP_ID"
   adb shell pm clear "$APP_ID" >/dev/null
-  # Test-only wake/unlock; keep actual first-launch focus and all assertions.
-  adb shell input keyevent KEYCODE_WAKEUP
-  adb shell wm dismiss-keyguard
+  prepare_ui_device
   # Fresh synthetic diagnostic window; no raw logcat is exported.
   adb logcat -c
   adb shell am instrument -w -e class "${ui_class}#${method}" \

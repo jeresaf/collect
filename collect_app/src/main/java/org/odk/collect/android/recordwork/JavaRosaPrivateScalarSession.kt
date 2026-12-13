@@ -1,17 +1,17 @@
 package org.odk.collect.android.recordwork
 
 import org.javarosa.core.model.Constants
+import org.javarosa.core.model.FormDef
 import org.javarosa.core.model.IFormElement
 import org.javarosa.core.model.QuestionDef
-import org.javarosa.core.model.FormDef
 import org.javarosa.core.model.data.DateData
 import org.javarosa.core.model.data.DecimalData
 import org.javarosa.core.model.data.IAnswerData
 import org.javarosa.core.model.data.IntegerData
-import org.javarosa.core.model.data.SelectOneData
 import org.javarosa.core.model.data.SelectMultiData
-import org.javarosa.core.model.data.helper.Selection
+import org.javarosa.core.model.data.SelectOneData
 import org.javarosa.core.model.data.StringData
+import org.javarosa.core.model.data.helper.Selection
 import org.javarosa.core.model.instance.InstanceInitializationFactory
 import org.javarosa.core.model.instance.TreeReference
 import org.javarosa.form.api.FormEntryController
@@ -91,7 +91,7 @@ class JavaRosaPrivateScalarSession(
         require(plan.candidates.isNotEmpty() &&
             plan.candidates.size <= MAX_FIELDS &&
             plan.candidates.map { it.targetPath }.toSet().size ==
-                plan.candidates.size) {
+            plan.candidates.size) {
             "Unreviewed or oversized question inventory"
         }
         rootName = plan.candidates.first().targetPath
@@ -153,8 +153,11 @@ class JavaRosaPrivateScalarSession(
                 val control = requireNotNull(controls[path])
                 val choices = if (scalarType == PrivateScalarType.SELECT_ONE ||
                     scalarType == PrivateScalarType.SELECT_MULTI) {
-                    val requiredControl = if (scalarType == PrivateScalarType.SELECT_ONE)
-                        Constants.CONTROL_SELECT_ONE else Constants.CONTROL_SELECT_MULTI
+                    val requiredControl = if (scalarType == PrivateScalarType.SELECT_ONE) {
+                        Constants.CONTROL_SELECT_ONE
+                    } else {
+                        Constants.CONTROL_SELECT_MULTI
+                    }
                     require(control.dynamicChoices == null &&
                         control.controlType == requiredControl) {
                         "Only native static choice widgets are supported"
@@ -227,8 +230,8 @@ class JavaRosaPrivateScalarSession(
                 def.setValue(answer, reference, true)
                 val readback = def.instance.resolveReference(reference)
                     ?.value?.value ?: throw IllegalArgumentException(
-                        "JavaRosa did not retain the typed answer"
-                    )
+                    "JavaRosa did not retain the typed answer"
+                )
                 require(nativeMatches(question.type, answer.value, readback)) {
                     "JavaRosa modified the entered value"
                 }
@@ -262,8 +265,11 @@ class JavaRosaPrivateScalarSession(
                 val value = exact.toDouble()
                 require(value.isFinite()) { "Invalid JavaRosa double" }
                 DecimalData(value) to (
-                    if (exact.compareTo(BigDecimal.ZERO) == 0) "0"
-                    else exact.toPlainString()
+                    if (exact.compareTo(BigDecimal.ZERO) == 0) {
+                        "0"
+                    } else {
+                        exact.toPlainString()
+                    }
                 )
             }
             PrivateScalarType.DATE -> {

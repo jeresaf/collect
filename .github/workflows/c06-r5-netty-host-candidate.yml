@@ -1,0 +1,103 @@
+name: C06-R5 scoped Netty host candidate
+
+on:
+  push:
+    branches: [feature/c06-r5-netty-qualification-recovery]
+  pull_request:
+    branches: [feature/post-u08-code-consolidation]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c06-r5-netty-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install locked project SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Restore compatible locked dependency cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-c06-r5-${{ github.run_id }}
+          restore-keys: |
+            u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Check out immutable pre-Netty baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 2b5fedd9bcf3f99708993e24360c88d0ab38849a
+          path: .c06-netty-baseline
+          persist-credentials: false
+      - name: Validate committed host-only Netty lock changes
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/c06-r5"
+          PYTHONPATH=ci python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from gradle_dependency_scope import inventory
+          from netty_host_candidate import compare, self_test
+          import shutil
+          self_test()
+          baseline = Path(".c06-netty-baseline")
+          before = inventory(baseline)
+          shutil.rmtree(baseline)
+          result = compare(before, inventory(Path(".")))
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r5"
+          (d / "comparison.json").write_text(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          if result["expected_changes"] != 880 or result["actual_changes"] != 880 or result["violations"]:
+              raise SystemExit("Unexpected committed Netty lock changes")
+          PY
+      - name: Acquire unchanged locked Robolectric runtime with strict retry
+        run: bash ci/c06-acquire-contract-runtime.sh "$RUNNER_TEMP/c06-r5"
+      - name: Test record-work contracts and compile default APKs
+        run: |
+          set -euo pipefail
+          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Resolve actual UTP host artifacts and build all protected variants
+        run: bash ci/u08-prepare-connected-dependencies.sh
+      - name: Verify opt-in amendment contract
+        run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Verify committed lockfiles remain unchanged
+        run: git diff --exit-code -- ':(glob)**/gradle.lockfile'
+      - name: Retain classification and regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r5-scope-and-test-evidence
+          path: |
+            ${{ runner.temp }}/c06-r5/*.json
+            ${{ runner.temp }}/c06-r5/robolectric-*.log
+            collect_app/build/test-results
+          if-no-files-found: error
+          retention-days: 14

@@ -3,9 +3,9 @@ package org.odk.collect.android.recordwork
 import org.javarosa.core.model.Constants
 import org.javarosa.core.model.FormDef
 import org.javarosa.core.model.data.StringData
+import org.javarosa.core.model.instance.InstanceInitializationFactory
 import org.javarosa.core.model.instance.TreeElement
 import org.javarosa.core.model.instance.TreeReference
-import org.javarosa.core.model.instance.InstanceInitializationFactory
 import org.javarosa.form.api.FormEntryController
 import org.javarosa.form.api.FormEntryModel
 import org.javarosa.xform.parse.XFormParser

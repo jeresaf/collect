@@ -6,7 +6,6 @@ import org.hamcrest.CoreMatchers.notNullValue
 import org.hamcrest.CoreMatchers.nullValue
 import org.hamcrest.MatcherAssert.assertThat
 import org.junit.Test
-import org.robolectric.annotation.Config
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
 import org.odk.collect.android.instancemanagement.CachingProjectDependencyModuleFactory
@@ -19,6 +18,7 @@ import org.odk.collect.formstest.InMemInstancesRepository
 import org.odk.collect.settings.keys.ProjectKeys
 import org.odk.collect.shared.locks.BooleanChangeLock
 import org.odk.collect.shared.settings.InMemSettings
+import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])

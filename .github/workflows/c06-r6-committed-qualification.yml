@@ -1,0 +1,228 @@
+name: C06-R6 verified artifact promotion and exact-commit qualification
+
+on:
+  push:
+    branches: [feature/c06-r6-committed-qualification]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c06-r6-committed-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Publish only verified qualified patches to isolated branch
+    if: github.repository == 'jeresaf/collect' && github.ref == 'refs/heads/feature/c06-r6-committed-qualification'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      commit: ${{ steps.publish.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: true
+      - name: Confirm source qualification and immutable parent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "e83b7d9677e861bcedec10f7596098f5b32de516"
+          gh api repos/jeresaf/collect/actions/runs/48789120493 --jq '[.head_sha,.conclusion,.status] | @tsv' > "$RUNNER_TEMP/source-run.tsv"
+          printf '%s\t%s\t%s\n' 'e83b7d9677e861bcedec10f7596098f5b32de516' success completed | cmp - "$RUNNER_TEMP/source-run.tsv"
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/c06-r6-committed-qualification.yml'
+      - name: Retrieve dependency patch from qualified run
+        uses: actions/download-artifact@v4
+        with:
+          name: c06-r6-generated-host-tool-candidate
+          run-id: 48789120493
+          github-token: ${{ github.token }}
+          repository: jeresaf/collect
+          path: ${{ runner.temp }}/c06-r6-patches/dependencies
+      - name: Retrieve formatter patch from qualified run
+        uses: actions/download-artifact@v4
+        with:
+          name: c06-r6-kotlin-formatting-candidate
+          run-id: 48789120493
+          github-token: ${{ github.token }}
+          repository: jeresaf/collect
+          path: ${{ runner.temp }}/c06-r6-patches/formatting
+      - name: Verify exact patch bytes and preimage/postimage blob hashes
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/c06-r6-patches"
+          printf '%s  %s\n' f7704a1af868453ed508243f6bb8ecf0d787faa69fb57906f130036b4bcba461 "$d/dependencies/candidate.patch" 606c5e502f9a17c210834e20c72a351cd9d0c23e3799b09252ca635bde2b460d "$d/formatting/kotlin-format.patch" | sha256sum --check --strict
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r6-patches"
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+          expected = {}
+          for patch, count, kind in [
+              (d / "dependencies/candidate.patch", 44, "dependency"),
+              (d / "formatting/kotlin-format.patch", 81, "format"),
+          ]:
+              content = patch.read_text()
+              sections = re.split(r"(?=^diff --git )", content, flags=re.M)
+              if sections[0] or len(sections) != count + 1:
+                  raise SystemExit("Unexpected patch section count")
+              for section in sections[1:]:
+                  m = re.match(r"diff --git a/([^\n ]+) b/([^\n ]+)\nindex ([0-9a-f]{7,40})\.\.([0-9a-f]{7,40}) 100644\n", section)
+                  if not m or m[1] != m[2] or m[1] in expected:
+                      raise SystemExit("Unexpected patch file or mode")
+                  path, old, new = m[1], m[3], m[4]
+                  if kind == "dependency":
+                      permitted = path == "build.gradle.kts" or bool(re.fullmatch(r"[a-zA-Z0-9_-]+/gradle\.lockfile", path))
+                  else:
+                      permitted = bool(re.fullmatch(r"collect_app/src/(?:main|test|androidTest)/[a-zA-Z0-9_/.-]+\.kt", path))
+                  if not permitted or ".." in Path(path).parts:
+                      raise SystemExit("Unexpected patch scope: " + path)
+                  if not git("rev-parse", "HEAD:" + path).startswith(old):
+                      raise SystemExit("Preimage mismatch: " + path)
+                  expected[path] = new
+              subprocess.run(["git", "apply", "--check", "--index", str(patch)], check=True)
+              subprocess.run(["git", "apply", "--index", str(patch)], check=True)
+          staged = set(git("diff", "--cached", "--name-only").splitlines())
+          if staged != expected.keys() or len(staged) != 125:
+              raise SystemExit("Unexpected staged file set")
+          if sum(p.endswith("/gradle.lockfile") for p in staged) != 43:
+              raise SystemExit("Unexpected lockfile count")
+          for path, sha in expected.items():
+              if not git("rev-parse", ":" + path).startswith(sha):
+                  raise SystemExit("Postimage mismatch: " + path)
+          subprocess.run(["git", "diff", "--exit-code"], check=True)
+          print("Verified 125 files against retained patch preimages and postimages")
+          PY
+      - name: Commit and fast-forward only isolated qualification branch
+        id: publish
+        run: |
+          set -euo pipefail
+          target='refs/heads/feature/c06-r6-committed-qualification'
+          test "$GITHUB_REF" = "$target"
+          test "$(git ls-remote origin "$target" | cut -f1)" = "$GITHUB_SHA"
+          git config user.name 'Data Collector qualification bot'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -c core.hooksPath=/dev/null commit -m 'C06-R6: retain qualified host-tool locks and Kotlin formatting' -m 'Exact patches from successful run 48789120493; artifacts 16525215227 and 16525308797. Verified SHA-256 and all 125 patch blob preimages/postimages.'
+          commit="$(git rev-parse HEAD)"
+          git push origin "HEAD:$target"
+          test "$(git ls-remote origin "$target" | cut -f1)" = "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Published exact candidate commit: $commit"
+
+  qualify:
+    name: Requalify published candidate without generating or formatting source
+    needs: promote
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.promote.outputs.commit }}
+          persist-credentials: false
+      - name: Install Java 21 for Checkstyle worker
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install locked project SDK
+        run: |
+          sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+      - name: Restore compatible locked dependency cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-c06-r6-${{ github.run_id }}
+          restore-keys: |
+            u08-deps-v2-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+            u08-deps-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}-
+      - name: Compare committed locks against immutable Netty baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 4020057c54900114e8b34986a4cb3dcd554f3eab
+          path: .c06-r6-baseline
+          persist-credentials: false
+      - name: Independently verify all 370 scoped dependency changes
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/c06-r6"
+          PYTHONPATH=ci python3 - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          from gradle_dependency_scope import inventory
+          from host_tool_candidate import compare, self_test
+          self_test()
+          baseline = Path(".c06-r6-baseline")
+          before = inventory(baseline)
+          shutil.rmtree(baseline)
+          result = compare(before, inventory(Path(".")))
+          d = Path(os.environ["RUNNER_TEMP"]) / "c06-r6"
+          (d / "comparison.json").write_text(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          if result["expected_changes"] != 370 or result["actual_changes"] != 370 or result["violations"]:
+              raise SystemExit("Unexpected host-tool lock changes")
+          PY
+      - name: Acquire unchanged locked Robolectric runtime with strict retry
+        run: bash ci/c06-acquire-contract-runtime.sh "$RUNNER_TEMP/c06-r6"
+      - name: Test record-work contracts and compile default APKs
+        run: |
+          set -euo pipefail
+          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+      - name: Resolve actual UTP host artifacts and build all protected variants
+        run: bash ci/u08-prepare-connected-dependencies.sh
+      - name: Exercise upgraded Checkstyle and ktlint on application sources
+        run: ./gradlew :collect_app:checkstyle :collect_app:ktlintCheck --continue --no-daemon --stacktrace
+      - name: Verify opt-in amendment contract
+        run: ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Verify committed source and dependency locks remain unchanged
+        run: git diff --exit-code -- collect_app/src ':(glob)**/gradle.lockfile'
+      - name: Retain exact-commit qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c06-r6-committed-qualification-evidence
+          path: |
+            ${{ runner.temp }}/c06-r6/*.json
+            ${{ runner.temp }}/c06-r6/robolectric-*.log
+            collect_app/build/test-results
+            collect_app/build/reports/ktlint
+          if-no-files-found: error
+          retention-days: 14
+
+  security:
+    name: Comprehensive Android audit of published candidate
+    needs: promote
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@c7c7bcb0773cc4678a674ada03a66cc5c4325476
+    with:
+      ref: ${{ needs.promote.outputs.commit }}
+      scan-args: |
+        -r
+        ./
+      upload-sarif: false
+      fail-on-vuln: true
+      runs-on: ubuntu-24.04

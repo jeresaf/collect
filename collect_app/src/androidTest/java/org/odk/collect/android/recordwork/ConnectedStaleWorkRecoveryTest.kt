@@ -2,7 +2,9 @@ package org.odk.collect.android.recordwork
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
@@ -92,8 +94,7 @@ class ConnectedStaleWorkRecoveryTest {
             assertTrue(originalBytes.contentEquals(file.readBytes()))
             assertTrue(answer.contentEquals(cipher.open(file.readBytes(), aad)))
             var denied = false
-            try { cipher.open(file.readBytes(), wrongActor) }
-            catch (_: Exception) { denied = true }
+            try { cipher.open(file.readBytes(), wrongActor) } catch (_: Exception) { denied = true }
             assertTrue("Wrong actor must not decrypt", denied)
         } finally {
             directory.deleteRecursively()

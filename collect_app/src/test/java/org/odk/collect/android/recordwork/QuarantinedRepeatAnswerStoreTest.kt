@@ -59,7 +59,7 @@ class QuarantinedRepeatAnswerStoreTest {
             </repeat>
           </h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
 
     private data class Fixture(
         val binding: QuarantinedWorkDraft,
@@ -303,7 +303,6 @@ class QuarantinedRepeatAnswerStoreTest {
         rejects { session.validate(rows().read(binding, session.schema),
             mapOf(a.rowId to mapOf(namePath to "ARCHIVED"))) }
     }
-
 
     private fun withNativeRepeatImage(): String = form()
         .replace("<name/><age/><visitDate/>",

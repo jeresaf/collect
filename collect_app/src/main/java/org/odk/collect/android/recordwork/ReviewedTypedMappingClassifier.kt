@@ -84,9 +84,13 @@ object ReviewedTypedMappingClassifier {
         // Exact ordered code+caption identity is deliberately conservative:
         // label/meaning changes cannot silently reuse an old response.
         if (a.choices.isEmpty() || b.choices.isEmpty() ||
-            a.choices.size > 40 || b.choices.size > 40) return false
+            a.choices.size > 40 || b.choices.size > 40) {
+            return false
+        }
         if (a.choices.map { it.value }.toSet().size != a.choices.size ||
-            b.choices.map { it.value }.toSet().size != b.choices.size) return false
+            b.choices.map { it.value }.toSet().size != b.choices.size) {
+            return false
+        }
         return a.choices == b.choices
     }
 }

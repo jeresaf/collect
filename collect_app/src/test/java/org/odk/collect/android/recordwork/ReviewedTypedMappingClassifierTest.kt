@@ -8,14 +8,14 @@ import org.junit.Test
 /** Classification only; no old XML, persistent answers or transfer paths. */
 class ReviewedTypedMappingClassifierTest {
     private fun field(path: String, type: PrivateScalarType,
-                      vararg choices: Pair<String, String>) =
+        vararg choices: Pair<String, String>) =
         PrivateScalarField(path, type,
             choices.map { PrivateStaticChoice(it.first, it.second) })
 
     private fun inspect(source: List<PrivateScalarField>,
-                        target: List<PrivateScalarField>,
-                        work: RecordWorkType = RecordWorkType.AMENDMENT,
-                        risks: Set<String> = emptySet()) =
+        target: List<PrivateScalarField>,
+        work: RecordWorkType = RecordWorkType.AMENDMENT,
+        risks: Set<String> = emptySet()) =
         ReviewedTypedMappingClassifier.inspect(work, source, target, risks)
 
     @Test fun exactSamePathTypedFieldsAreReviewOnlyNotPermission() {

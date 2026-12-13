@@ -137,10 +137,10 @@ class JavaRosaPrivateRepeatStructureProbe(
             if (allowMixedDirect) {
                 require(directText.size in 1..5 && directImages.size in 1..2 &&
                     (directText + directImages).distinct().size ==
-                        directText.size + directImages.size &&
+                    directText.size + directImages.size &&
                     (directText + directImages).toSet() ==
-                        plan.candidates.filter { MappingRisk.REPEAT !in it.risks }
-                            .map { it.targetPath }.toSet())
+                    plan.candidates.filter { MappingRisk.REPEAT !in it.risks }
+                        .map { it.targetPath }.toSet())
             }
             nativeRepeats.map { group ->
                 val groupRef = group.bind?.reference as? TreeReference
@@ -266,6 +266,7 @@ class JavaRosaPrivateRepeatStructureProbe(
         private val EXTERNAL_SOURCE = Regex(
             """\bsrc\s*=\s*["']""", RegexOption.IGNORE_CASE
         )
+
         // Preserve correctness over breadth; richer logic needs a full
         // JavaRosa FormEntryController-backed repeat editor.
         private val UNSUPPORTED = Regex(

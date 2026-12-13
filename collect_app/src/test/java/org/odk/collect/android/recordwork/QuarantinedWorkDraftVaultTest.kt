@@ -2,7 +2,6 @@ package org.odk.collect.android.recordwork
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -275,7 +274,7 @@ class QuarantinedWorkDraftVaultTest {
     }
 
     private fun mappingPlan(type: RecordWorkType, sourceFingerprint: String?,
-                            safeTransfer: Boolean) = HistoricalMappingPlan(
+        safeTransfer: Boolean) = HistoricalMappingPlan(
         workId = work,
         sourceSubmissionId = source,
         targetFormVersionId = target,
@@ -295,7 +294,7 @@ class QuarantinedWorkDraftVaultTest {
     )
 
     private fun preview(type: RecordWorkType, plan: HistoricalMappingPlan,
-                        visit: String?, historical: Boolean): PreparedRecordPreview =
+        visit: String?, historical: Boolean): PreparedRecordPreview =
         PreparedRecordPreview(
             workId = work,
             sourceSubmissionId = source,

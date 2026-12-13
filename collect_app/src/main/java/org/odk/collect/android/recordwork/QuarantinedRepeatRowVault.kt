@@ -6,7 +6,6 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -295,7 +294,7 @@ class QuarantinedRepeatRowVault(
             !java.nio.file.Files.isSymbolicLink(folder.toPath()) &&
             folder.canonicalFile.parentFile?.name == binding.projectId &&
             folder.canonicalFile.parentFile?.parentFile?.name ==
-                QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
+            QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
             "Protected repeat rows may not escape the private work vault"
         }
         return File(folder, "repeat-row-identities.aesgcm")
@@ -318,8 +317,11 @@ class QuarantinedRepeatRowVault(
         schema.groups.joinToString("|") { group ->
             group.path + "[" + group.fields.joinToString(",") {
                 it.path + ":" + it.type.name
-            } + "]" + if (group.imagePaths.isEmpty()) "" else
+            } + "]" + if (group.imagePaths.isEmpty()) {
+                ""
+            } else {
                 "{native-images:" + group.imagePaths.joinToString(",") + "}"
+            }
         }
     ).joinToString("\n").toByteArray(Charsets.UTF_8)
 

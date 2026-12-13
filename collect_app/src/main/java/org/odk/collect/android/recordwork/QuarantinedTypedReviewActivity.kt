@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import org.odk.collect.android.R
 import org.odk.collect.android.injection.DaggerUtils
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
@@ -51,7 +52,7 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
         }
         status = TextView(this).apply {
             textSize = 16f
-            text = "Authorizing mapping review..."
+            setText(R.string.private_typed_review_loading)
         }
         progress = ProgressBar(this)
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -60,29 +61,30 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
             isFillViewport = true
         }
         save = Button(this).apply {
-            text = "Review decisions and confirm"
+            setText(R.string.private_typed_review_confirm)
             isEnabled = false
             setOnClickListener { confirm() }
         }
         outer.addView(status)
         outer.addView(progress)
-        outer.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        outer.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         outer.addView(save)
         recoveryButton = Button(this).apply {
-            text = "Review server records (manual recovery)"
+            setText(R.string.private_review_server_records)
             visibility = View.GONE
             isEnabled = false
             setOnClickListener { reviewConflict() }
         }
         outer.addView(recoveryButton)
         outer.addView(TextView(this).apply {
-            text = "This review only records operator decisions. It does not copy historical answers, finalize or submit data."
+            setText(R.string.private_typed_review_notice)
         })
         setContentView(outer)
         if (projectId.isBlank() || !isUuid(workId) || !activeProjectMatches()) {
             deny()
-        } else open()
+        } else {
+            open()
+        }
     }
 
     private fun activeProjectMatches(): Boolean {
@@ -93,12 +95,10 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
 
     private fun actorHash(): String {
         val values = settings.getUnprotectedSettings(projectId)
-        val paths = RecordWorkApiPaths.fromProjectUrl(
-            values.getString(ProjectKeys.KEY_SERVER_URL).orEmpty())
+        val paths = RecordWorkApiPaths.fromProjectUrl(values.getString(ProjectKeys.KEY_SERVER_URL).orEmpty())
         val username = values.getString(ProjectKeys.KEY_USERNAME).orEmpty()
         require(username.isNotBlank()) { "Current account required" }
-        return QuarantinedWorkDraftVault.sha256(
-            projectId + "\n" + paths.records() + "\n" + username)
+        return QuarantinedWorkDraftVault.sha256(projectId + "\n" + paths.records() + "\n" + username)
     }
 
     private fun loadAuthorized(): Pair<QuarantinedWorkDraft, AuthorizedTypedReview> {
@@ -114,8 +114,7 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
         return bound to authorized
     }
 
-    private fun store() = ProtectedTypedReviewStore(
-        noBackupFilesDir, AndroidKeyStorePrivateDraftCipher())
+    private fun store() = ProtectedTypedReviewStore(noBackupFilesDir, AndroidKeyStorePrivateDraftCipher())
 
     private fun open() {
         recoveryButton.visibility = View.GONE
@@ -139,15 +138,19 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
                     rows.removeAllViews()
                     authorized.findings.forEach { finding ->
                         rows.addView(TextView(this).apply {
-                            text = finding.targetPath + " · " + finding.nativeType.name +
-                                "\n" + finding.verdict.name + ": " + finding.reason
+                            text = getString(
+                                R.string.private_typed_review_finding,
+                                finding.targetPath, finding.nativeType.name, finding.verdict.name, finding.reason
+                            )
                             setPadding(0, 16, 0, 4)
                         })
-                        val values = if (finding.verdict == TypedMappingVerdict.REVIEW_SAME_TYPE)
+                        val values = if (finding.verdict == TypedMappingVerdict.REVIEW_SAME_TYPE) {
                             listOf(TypedReviewDecision.REENTER,
                                 TypedReviewDecision.LEAVE_EMPTY,
                                 TypedReviewDecision.REQUEST_SEPARATE_RULE_REVIEW)
-                        else listOf(TypedReviewDecision.REENTER, TypedReviewDecision.LEAVE_EMPTY)
+                        } else {
+                            listOf(TypedReviewDecision.REENTER, TypedReviewDecision.LEAVE_EMPTY)
+                        }
                         val spinner = Spinner(this)
                         spinner.adapter = ArrayAdapter(this,
                             android.R.layout.simple_spinner_dropdown_item,
@@ -160,9 +163,11 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
                         selectors[finding.targetPath] = spinner
                         rows.addView(spinner)
                     }
-                    status.text = if (prior != null)
+                    status.text = if (prior != null) {
                         "Encrypted operator review exists. Decisions are immutable."
-                    else "Select an action for every target field. Rule review is NOT approval to copy any answer."
+                    } else {
+                        "Select an action for every target field. Rule review is NOT approval to copy any answer."
+                    }
                     save.isEnabled = prior == null
                 }.onFailure { deny(it) }
             }
@@ -173,7 +178,9 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
         val original = binding ?: return deny()
         val prepared = loaded ?: return deny()
         if (!activeProjectMatches() ||
-            selectors.keys != prepared.findings.map { it.targetPath }.toSet()) return deny()
+            selectors.keys != prepared.findings.map { it.targetPath }.toSet()) {
+            return deny()
+        }
         val selections = linkedMapOf<String, TypedReviewDecision>()
         prepared.findings.forEach { finding ->
             val value = selectors[finding.targetPath]?.selectedItem as? String
@@ -201,7 +208,7 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
                         if (request != generation || isFinishing || isDestroyed) return@runOnUiThread
                         progress.visibility = View.GONE
                         result.onSuccess {
-                            status.text = "Encrypted review recorded. No transfer or submission enabled."
+                            status.setText(R.string.private_typed_review_saved)
                             selectors.values.forEach { it.isEnabled = false }
                             save.isEnabled = false
                         }.onFailure { deny(it) }
@@ -216,15 +223,19 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
                 QuarantinedWorkDraftVault(noBackupFilesDir)
                     .read(projectId, workId, actorHash())?.workType ==
                     RecordWorkType.AMENDMENT
-            }.getOrDefault(false)) return deny()
-        startActivity(QuarantinedConflictReviewActivity.intentFor(
-            this, projectId, workId))
+            }.getOrDefault(false)) {
+            return deny()
+        }
+        startActivity(QuarantinedConflictReviewActivity.intentFor(this, projectId, workId))
     }
 
     private fun deny(error: Throwable? = null) {
         val outcome = error?.let { ProtectedWorkRecovery.forFailure(it) }
-        recoveryButton.visibility = if (outcome?.mayManuallyReviewServerRecords == true)
-            View.VISIBLE else View.GONE
+        recoveryButton.visibility = if (outcome?.mayManuallyReviewServerRecords == true) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         recoveryButton.isEnabled = outcome?.mayManuallyReviewServerRecords == true
         binding = null
         loaded = null
@@ -232,9 +243,11 @@ class QuarantinedTypedReviewActivity : LocalizedActivity() {
         rows.removeAllViews()
         save.isEnabled = false
         progress.visibility = View.GONE
-        status.text = if (error == null)
+        status.text = if (error == null) {
             "Review unavailable. Recheck active project, server assignment and form versions."
-        else ProtectedWorkRecovery.forFailure(error).message
+        } else {
+            ProtectedWorkRecovery.forFailure(error).message
+        }
     }
 
     override fun onStop() {

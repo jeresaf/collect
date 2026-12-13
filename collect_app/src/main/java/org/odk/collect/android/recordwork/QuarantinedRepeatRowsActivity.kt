@@ -104,8 +104,7 @@ class QuarantinedRepeatRowsActivity : LocalizedActivity() {
         val mixed = intent.getBooleanExtra(QuarantinedCombinedDraftActivity.EXTRA_MIXED, false)
         if (mixed) {
             require(ProtectedReentryWork.eligible(bound))
-            val approval = requireNotNull(ProtectedMappingApprovalStore(
-                noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()).read(bound, prepared.plan))
+            val approval = requireNotNull(ProtectedMappingApprovalStore(noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()).read(bound, prepared.plan))
             require(approval.decisions.values.all { it == MappingDecision.REENTER })
         }
         val schema = JavaRosaPrivateRepeatStructureProbe(
@@ -198,7 +197,7 @@ class QuarantinedRepeatRowsActivity : LocalizedActivity() {
                                 QuarantinedRepeatImageActivity.intentFor(
                                     this@QuarantinedRepeatRowsActivity,
                                     projectId, workId, repeatRow.rowId,
-                                intent.getBooleanExtra(QuarantinedCombinedDraftActivity.EXTRA_MIXED, false)
+                                    intent.getBooleanExtra(QuarantinedCombinedDraftActivity.EXTRA_MIXED, false)
                                 )
                             )
                         }
@@ -283,7 +282,9 @@ class QuarantinedRepeatRowsActivity : LocalizedActivity() {
         super.onRestart()
         if (projectId.isNotBlank() && validUuid(workId) && activeProjectMatches()) {
             refresh()
-        } else deny()
+        } else {
+            deny()
+        }
     }
 
     override fun onDestroy() {

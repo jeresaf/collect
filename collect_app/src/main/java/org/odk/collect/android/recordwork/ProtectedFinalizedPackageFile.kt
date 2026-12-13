@@ -72,7 +72,7 @@ internal class ProtectedFinalizedPackageFile(
     // Only the dedicated sender uses the decrypted published bytes, after
     // exact canonical comparison and fresh current-generation authorization.
     fun withVerifiedContent(expected: ByteArray, expectedCiphertextSha: String,
-                            consume: (ByteArray) -> Unit) {
+        consume: (ByteArray) -> Unit) {
         val target = File(area, "finalized-" + generation + ".aesgcm")
         require(target.isFile && target.canonicalFile == target.absoluteFile &&
             !Files.isSymbolicLink(target.toPath()) && target.length() in 30..MAX_ENVELOPE.toLong())
@@ -87,7 +87,7 @@ internal class ProtectedFinalizedPackageFile(
 
     /** Authenticate the exact sealed bytes after an attempt; no repair or creation. */
     internal fun inspectAttempted(attempt: ProtectedSubmittedReceipt,
-                                  consume: ((ByteArray) -> Unit)? = null): ProtectedAttemptedPackageEvidence {
+        consume: ((ByteArray) -> Unit)? = null): ProtectedAttemptedPackageEvidence {
         require(attempt.generation == generation)
         val target = File(area, "finalized-" + generation + ".aesgcm")
         require(target.isFile && target.canonicalFile == target.absoluteFile &&

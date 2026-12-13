@@ -212,7 +212,7 @@ class ProtectedMappingApprovalStore(
             plan.candidates.size == binding.reviewedPaths &&
             plan.candidates.size in 1..MAX_PATHS &&
             plan.candidates.map { it.targetPath }.toSet().size ==
-                plan.candidates.size) {
+            plan.candidates.size) {
             "Mapping decisions do not match the currently bound work/schema"
         }
     }
@@ -251,7 +251,7 @@ class ProtectedMappingApprovalStore(
             !java.nio.file.Files.isSymbolicLink(dir.toPath()) &&
             dir.canonicalFile.parentFile?.name == binding.projectId &&
             dir.canonicalFile.parentFile?.parentFile?.name ==
-                QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
+            QuarantinedWorkDraftVault.VAULT_DIRECTORY) {
             "Mapping approval escaped the private work vault"
         }
         val file = File(dir, "mapping-approval.aesgcm")

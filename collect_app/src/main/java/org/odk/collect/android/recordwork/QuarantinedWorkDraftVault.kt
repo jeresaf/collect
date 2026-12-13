@@ -195,8 +195,7 @@ class QuarantinedWorkDraftVault(private val privateNoBackupRoot: File) {
     }
 
     @Synchronized
-    fun read(projectId: String, workId: String, actorContextSha256: String):
-        QuarantinedWorkDraft? {
+    fun read(projectId: String, workId: String, actorContextSha256: String): QuarantinedWorkDraft? {
         require(PROJECT_KEY.matches(projectId) && DIGEST.matches(actorContextSha256))
         checkUuid(workId)
         val folder = File(File(File(privateNoBackupRoot, VAULT_DIRECTORY), projectId), workId)

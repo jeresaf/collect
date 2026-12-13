@@ -121,8 +121,7 @@ class QuarantinedRepeatImageActivity : LocalizedActivity() {
         val mixed = intent.getBooleanExtra(QuarantinedCombinedDraftActivity.EXTRA_MIXED, false)
         if (mixed) {
             require(ProtectedReentryWork.eligible(binding))
-            val approval = requireNotNull(ProtectedMappingApprovalStore(
-                noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()).read(binding, prepared.plan))
+            val approval = requireNotNull(ProtectedMappingApprovalStore(noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()).read(binding, prepared.plan))
             require(approval.decisions.values.all { it == MappingDecision.REENTER })
         }
         val session = JavaRosaPrivateRepeatAnswerSession(
@@ -164,8 +163,9 @@ class QuarantinedRepeatImageActivity : LocalizedActivity() {
                 })
             }
             runOnUiThread {
-                if (token != generation || isFinishing || isDestroyed)
+                if (token != generation || isFinishing || isDestroyed) {
                     return@runOnUiThread
+                }
                 progress.visibility = View.GONE
                 result.onSuccess { render(it) }.onFailure { deny() }
             }
@@ -183,17 +183,21 @@ class QuarantinedRepeatImageActivity : LocalizedActivity() {
             })
             val old = display.receipts[path]
             rows.addView(TextView(this).apply {
-                text = if (old == null)
+                text = if (old == null) {
                     getString(R.string.private_repeat_image_missing)
-                else getString(
-                    R.string.private_repeat_image_staged,
-                    old.bytes, old.sha256.take(12)
-                )
+                } else {
+                    getString(
+                        R.string.private_repeat_image_staged,
+                        old.bytes, old.sha256.take(12)
+                    )
+                }
             })
             rows.addView(Button(this).apply {
-                setText(if (old == null)
+                setText(if (old == null) {
                     R.string.private_repeat_image_choose
-                else R.string.private_repeat_image_replace)
+                } else {
+                    R.string.private_repeat_image_replace
+                })
                 isAllCaps = false
                 setOnClickListener {
                     chosenField = path
@@ -233,8 +237,9 @@ class QuarantinedRepeatImageActivity : LocalizedActivity() {
                 require(staged == confirmed) { "Repeat image encrypted readback differs" }
             }
             runOnUiThread {
-                if (token != generation || isFinishing || isDestroyed)
+                if (token != generation || isFinishing || isDestroyed) {
                     return@runOnUiThread
+                }
                 progress.visibility = View.GONE
                 outcome.onSuccess { refresh() }.onFailure { deny() }
             }
@@ -259,8 +264,9 @@ class QuarantinedRepeatImageActivity : LocalizedActivity() {
                 ) == null) { "Protected image was not cleared" }
             }
             runOnUiThread {
-                if (token != generation || isFinishing || isDestroyed)
+                if (token != generation || isFinishing || isDestroyed) {
                     return@runOnUiThread
+                }
                 progress.visibility = View.GONE
                 outcome.onSuccess { refresh() }.onFailure { deny() }
             }

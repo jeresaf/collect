@@ -163,6 +163,7 @@ class JavaRosaPrivateTextSession(
         private const val MAX_FORM_XML = 8_388_608
         private val SAFE_NAME = Regex("[A-Za-z_][A-Za-z0-9_.-]*")
         private val EXTERNAL_SRC = Regex("""\bsrc\s*=\s*["']""", RegexOption.IGNORE_CASE)
+
         // Unsupported UI structures/actions can exist on parent groups and
         // otherwise escape a leaf-only field-risk inventory. Refuse them all.
         private val UNSAFE_CONTROL = Regex(

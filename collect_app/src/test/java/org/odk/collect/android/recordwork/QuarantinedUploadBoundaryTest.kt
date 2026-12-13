@@ -34,7 +34,9 @@ class QuarantinedUploadBoundaryTest {
         for (path in listOf(
             "/tmp/recordwork-committed/project/work/finalized-id.aesgcm",
             "/tmp/recordwork-committed/../instances/fake.xml"
-        )) reject { QuarantinedUploadBoundary.ensureOrdinaryUploadAllowed(path) }
+        )) {
+            reject { QuarantinedUploadBoundary.ensureOrdinaryUploadAllowed(path) }
+        }
     }
 
     @Test fun rawTraversalContainingReservedVaultIsAlsoDenied() {

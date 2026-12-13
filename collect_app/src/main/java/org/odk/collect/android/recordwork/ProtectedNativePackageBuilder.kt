@@ -59,7 +59,7 @@ internal class ProtectedNativePackageBuilder(
     }
 
     fun finish(xml: ProtectedNativeXmlEvidence, bytes: ByteArray,
-               onCanonical: ((ByteArray) -> Unit)? = null): ProtectedNativePackageEvidence {
+        onCanonical: ((ByteArray) -> Unit)? = null): ProtectedNativePackageEvidence {
         check(!closed && !finished)
         require(bytes.size == xml.xmlBytes && bytes.isNotEmpty() &&
             QuarantinedPrivateImageStore.digest(bytes) == xml.xmlSha256)
@@ -75,8 +75,12 @@ internal class ProtectedNativePackageBuilder(
         val digest = MessageDigest.getInstance("SHA-256")
         // No transport-specific multipart boundary or temporary cleartext
         // files. Length framing and stable name ordering define this proof.
-        val buffer = if (onCanonical == null) null else object : java.io.ByteArrayOutputStream() {
-            fun wipe() { buf.fill(0); reset() }
+        val buffer = if (onCanonical == null) {
+            null
+        } else {
+            object : java.io.ByteArrayOutputStream() {
+                fun wipe() { buf.fill(0); reset() }
+            }
         }
         val sink = object : OutputStream() {
             override fun write(b: Int) { buffer?.write(b) }
@@ -84,25 +88,25 @@ internal class ProtectedNativePackageBuilder(
         }
         try {
             DataOutputStream(DigestOutputStream(sink, digest)).use { out ->
-            out.writeUTF("DC_NATIVE_PACKAGE_V1")
-            out.writeUTF(binding.projectId)
-            out.writeUTF(binding.actorContextSha256)
-            out.writeUTF(binding.workId)
-            out.writeUTF(binding.sourceSubmissionId)
-            out.writeUTF(binding.targetFormVersionId)
-            out.writeUTF(binding.reservedInstanceId)
-            out.writeUTF(generation)
-            out.writeInt(bytes.size)
-            out.write(bytes)
-            out.writeInt(parts.size)
-            for ((key, part) in parts.entries.sortedBy { it.value.evidence.filename }) {
-                out.writeUTF(key.first)
-                out.writeUTF(key.second)
-                out.writeUTF(part.evidence.filename)
-                out.writeUTF(part.evidence.mime)
-                out.writeInt(part.content.size)
-                out.write(part.content)
-            }
+                out.writeUTF("DC_NATIVE_PACKAGE_V1")
+                out.writeUTF(binding.projectId)
+                out.writeUTF(binding.actorContextSha256)
+                out.writeUTF(binding.workId)
+                out.writeUTF(binding.sourceSubmissionId)
+                out.writeUTF(binding.targetFormVersionId)
+                out.writeUTF(binding.reservedInstanceId)
+                out.writeUTF(generation)
+                out.writeInt(bytes.size)
+                out.write(bytes)
+                out.writeInt(parts.size)
+                for ((key, part) in parts.entries.sortedBy { it.value.evidence.filename }) {
+                    out.writeUTF(key.first)
+                    out.writeUTF(key.second)
+                    out.writeUTF(part.evidence.filename)
+                    out.writeUTF(part.evidence.mime)
+                    out.writeInt(part.content.size)
+                    out.write(part.content)
+                }
             }
             buffer?.let {
                 val canonical = it.toByteArray()
@@ -128,7 +132,7 @@ internal class ProtectedNativePackageBuilder(
     companion object {
         private const val MAX_CONTENT = 12L * 1024 * 1024
         fun filename(binding: QuarantinedWorkDraft, slot: Pair<String, String>,
-                     mime: String, sha: String): String {
+            mime: String, sha: String): String {
             require(slot.first == "direct" || UUID.fromString(slot.first).toString() == slot.first)
             require(slot.second.matches(Regex("/[A-Za-z_][A-Za-z0-9_.-]*(/[A-Za-z_][A-Za-z0-9_.-]*){1,2}")))
             require(sha.matches(Regex("[0-9a-f]{64}")))

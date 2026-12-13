@@ -39,8 +39,7 @@ internal class ProtectedNativeRepeatImageProbe(
         val approval = requireNotNull(ProtectedMappingApprovalStore(root, cipher)
             .read(binding, authorized.plan))
         require(approval.decisions.values.all { it == MappingDecision.REENTER })
-        val session = JavaRosaPrivateRepeatAnswerSession(
-            scratch, binding, authorized.plan, authorized.targetXFormXml, true)
+        val session = JavaRosaPrivateRepeatAnswerSession(scratch, binding, authorized.plan, authorized.targetXFormXml, true)
         val validated = session.validateDirectText(values)
         val store = EncryptedPrivateTextDraftStore(root, cipher)
         synchronized(ProtectedDraftComponentLock.monitor) {
@@ -66,15 +65,14 @@ internal class ProtectedNativeRepeatImageProbe(
         packageBuilder: ProtectedNativePackageBuilder? = null
     ): ProtectedCombinedRepeatEvidence {
         require(!requireComplete || allowMixedDirect)
-        require(packageBuilder == null || requireComplete && onSerialized != null)
+        require(packageBuilder == null || (requireComplete && onSerialized != null))
         require(ProtectedReentryWork.eligible(binding))
         val authorized = RecordWorkPreparationClient(settings)
             .authorizePrivateTextForm(projectId, binding)
         val cipher = AndroidKeyStorePrivateDraftCipher()
         val approval = requireNotNull(ProtectedMappingApprovalStore(root, cipher)
             .read(binding, authorized.plan))
-        val session = JavaRosaPrivateRepeatAnswerSession(
-            scratch, binding, authorized.plan, authorized.targetXFormXml, allowMixedDirect)
+        val session = JavaRosaPrivateRepeatAnswerSession(scratch, binding, authorized.plan, authorized.targetXFormXml, allowMixedDirect)
         require(session.schema.groups.size == 1)
         val group = session.schema.groups.single()
         require(group.imagePaths.isNotEmpty() &&
@@ -100,9 +98,12 @@ internal class ProtectedNativeRepeatImageProbe(
             }
             val saved = QuarantinedRepeatAnswerStore(root, cipher, rows)
                 .readAllSaved(binding, session)
-            val direct = if (session.schema.directTextPaths.isEmpty()) emptyMap()
-                else EncryptedPrivateTextDraftStore(root, cipher)
+            val direct = if (session.schema.directTextPaths.isEmpty()) {
+                emptyMap()
+            } else {
+                EncryptedPrivateTextDraftStore(root, cipher)
                     .read(binding, session.schema.directTextPaths).answers
+            }
             val directImages = linkedMapOf<String, ProtectedImageReceipt>()
             val directStore = QuarantinedPrivateImageStore(root, cipher)
             for (path in session.schema.directImagePaths) {

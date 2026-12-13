@@ -20,6 +20,7 @@ class ProtectedWorkRecovery private constructor(val failure: ProtectedWorkFailur
     val canUpload: Boolean get() = false
     val mayAutomaticallyRetargetSource: Boolean get() = false
     val mayAutomaticallyRetrySubmission: Boolean get() = false
+
     // A manual navigation to the existing authenticated READ-ONLY records
     // browser is not authorization to access, retarget or send this draft.
     // Only conflict/completed work offers this route; revoked users must
@@ -31,19 +32,19 @@ class ProtectedWorkRecovery private constructor(val failure: ProtectedWorkFailur
         get() = when (failure) {
             ProtectedWorkFailure.STALE_OR_COMPLETED ->
                 "The server record was amended or this work item was completed. " +
-                "Editing is blocked. Previously saved encrypted answers stay on this device. " +
-                "Refresh the record online and review a newly authorized work item; do not resubmit this draft."
+                    "Editing is blocked. Previously saved encrypted answers stay on this device. " +
+                    "Refresh the record online and review a newly authorized work item; do not resubmit this draft."
             ProtectedWorkFailure.ACCESS_REVOKED ->
                 "This account, form, or work item is no longer authorized. " +
-                "Editing is blocked; previously saved encrypted drafts are not erased. " +
-                "Sign in again or contact the administrator before reviewing this record."
+                    "Editing is blocked; previously saved encrypted drafts are not erased. " +
+                    "Sign in again or contact the administrator before reviewing this record."
             ProtectedWorkFailure.OFFLINE_RETRY ->
                 "The server cannot be reached. No offline authorization is assumed. " +
-                "Previously saved encrypted answers remain on this device. " +
-                "Reconnect and revalidate this exact work item before saving."
+                    "Previously saved encrypted answers remain on this device. " +
+                    "Reconnect and revalidate this exact work item before saving."
             ProtectedWorkFailure.BLOCKED ->
                 "Protected editing is unavailable. No answers have been submitted. " +
-                "Previously saved encrypted drafts are retained for an authorized review."
+                    "Previously saved encrypted drafts are retained for an authorized review."
         }
 
     companion object {

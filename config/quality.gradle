@@ -6,6 +6,13 @@ apply plugin: 'checkstyle'
 
 checkstyle.toolVersion = '13.7.0'
 
+// Checkstyle 13.x requires JDK 21; the application and Gradle build stay on 17.
+tasks.withType(Checkstyle).configureEach {
+    javaLauncher = project.extensions.getByType(org.gradle.jvm.toolchain.JavaToolchainService).launcherFor {
+        languageVersion = org.gradle.jvm.toolchain.JavaLanguageVersion.of(21)
+    }
+}
+
 tasks.register("checkstyle", Checkstyle) {
     configFile file("$configDir/checkstyle.xml")
 

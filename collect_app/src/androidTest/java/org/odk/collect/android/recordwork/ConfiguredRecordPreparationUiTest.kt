@@ -1,37 +1,38 @@
 package org.odk.collect.android.recordwork
 
-import android.view.View
 import android.content.Intent
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso
+import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.IdlingPolicies
 import androidx.test.espresso.IdlingRegistry
-import java.util.concurrent.TimeUnit
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.base.DefaultFailureHandler
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.base.DefaultFailureHandler
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
-import org.hamcrest.Matchers.allOf
-import org.hamcrest.Matchers.containsString
-import android.widget.Button
-import android.widget.EditText
-import android.widget.TextView
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.hamcrest.Matchers.allOf
+import org.hamcrest.Matchers.containsString
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.RuleChain
 import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.odk.collect.android.R
 import org.odk.collect.android.injection.DaggerUtils
 import org.odk.collect.android.support.TestDependencies
@@ -40,12 +41,11 @@ import org.odk.collect.android.support.rules.TestRuleChain
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
 import org.odk.collect.shared.settings.Settings
-import org.mockito.kotlin.mock
-import org.mockito.kotlin.whenever
 import java.net.URL
-import java.util.UUID
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
@@ -121,14 +121,12 @@ class ConfiguredRecordPreparationUiTest {
             amendmentRevision = RemoteAmendmentRevision.SUPERSEDED
         )
         val selected = RecordWorkNavigation.record(context, projectId, record)
-        assertFalse(selected.getBooleanExtra(
-            RecordWorkPrepareActivity.EXTRA_SOURCE_CAN_AMEND, true))
+        assertFalse(selected.getBooleanExtra(RecordWorkPrepareActivity.EXTRA_SOURCE_CAN_AMEND, true))
         ActivityScenario.launch<RecordWorkPrepareActivity>(selected).use { scenario ->
             fun assertRendered(activity: RecordWorkPrepareActivity) {
                 assertEquals(View.GONE,
                     activity.findViewById<View>(R.id.work_amend).visibility)
-                assertFalse(
-                    activity.findViewById<Button>(R.id.work_amend).isEnabled)
+                assertFalse(activity.findViewById<Button>(R.id.work_amend).isEnabled)
                 assertEquals(View.VISIBLE,
                     activity.findViewById<View>(R.id.work_followup).visibility)
                 assertTrue(activity.findViewById<Button>(R.id.work_followup).isEnabled)
@@ -164,8 +162,7 @@ class ConfiguredRecordPreparationUiTest {
             amendmentRevision = RemoteAmendmentRevision.CURRENT
         )
         val selected = RecordWorkNavigation.record(context, activeProjectId(), record)
-        assertTrue(selected.getBooleanExtra(
-            RecordWorkPrepareActivity.EXTRA_SOURCE_CAN_AMEND, false))
+        assertTrue(selected.getBooleanExtra(RecordWorkPrepareActivity.EXTRA_SOURCE_CAN_AMEND, false))
         ActivityScenario.launch<RecordWorkPrepareActivity>(selected).use { scenario ->
             scenario.onActivity { activity ->
                 assertEquals(View.VISIBLE,
@@ -183,7 +180,6 @@ class ConfiguredRecordPreparationUiTest {
             }
         }
     }
-
 
     /**
      * U06-T04D-03B2B: genuine owned V1/V2 records fetched over TLS from the
@@ -233,7 +229,6 @@ class ConfiguredRecordPreparationUiTest {
             }
         }
     }
-
 
     /**
      * U06-T04D-04A: a fully configured Android project performs the genuine
@@ -301,7 +296,6 @@ class ConfiguredRecordPreparationUiTest {
             ))
         }
     }
-
 
     /**
      * U06-T04D-04B1: real server target discovery through the configured
@@ -376,7 +370,6 @@ class ConfiguredRecordPreparationUiTest {
             .pendingWork.map { it.id }.toSet()
         assertEquals("Browsing target versions must never POST work", before, after)
     }
-
 
     /**
      * U06-T04D-04B2: user-confirmed FOLLOW_UP creation through the real
@@ -470,7 +463,6 @@ class ConfiguredRecordPreparationUiTest {
         }
     }
 
-
     /**
      * U06-T04E-01: an authorized server READY work item alone MUST NOT grant
      * access to the protected editor. Until the operator approves mappings,
@@ -501,9 +493,9 @@ class ConfiguredRecordPreparationUiTest {
             .read(activeProjectId(), pending.id,
                 QuarantinedWorkDraftVault.sha256(
                     activeProjectId() + "\n" +
-                    RecordWorkApiPaths.fromProjectUrl(
-                        "https://10.0.2.2:8443/v1/projects/$project"
-                    ).records() + "\n" + "u06-connected-owner"
+                        RecordWorkApiPaths.fromProjectUrl(
+                            "https://10.0.2.2:8443/v1/projects/$project"
+                        ).records() + "\n" + "u06-connected-owner"
                 )))
         ActivityScenario.launch<QuarantinedTextDraftActivity>(
             QuarantinedTextDraftActivity.intentFor(context, activeProjectId(), pending.id)
@@ -519,7 +511,6 @@ class ConfiguredRecordPreparationUiTest {
         assertEquals(snapshot.pendingWork.map { it.id }.toSet(),
             connectedClient().load(project).pendingWork.map { it.id }.toSet())
     }
-
 
     /**
      * U06-T04E-02A: real READY work must undergo the actual Android mapping
@@ -814,16 +805,13 @@ class ConfiguredRecordPreparationUiTest {
                     context.cacheDir, context.noBackupFilesDir, settings
                 )
                 if (mixedExercise) {
-                    val session = JavaRosaPrivateRepeatAnswerSession(
-                        context.cacheDir, binding, authorized.plan, authorized.targetXFormXml, true)
+                    val session = JavaRosaPrivateRepeatAnswerSession(context.cacheDir, binding, authorized.plan, authorized.targetXFormXml, true)
                     val cipher = AndroidKeyStorePrivateDraftCipher()
                     val rows = QuarantinedRepeatRowVault(context.noBackupFilesDir, cipher)
                     val images = QuarantinedRepeatImageStore(context.noBackupFilesDir, cipher, rows)
                     val answers = QuarantinedRepeatAnswerStore(context.noBackupFilesDir, cipher, rows)
-                    val combined = ProtectedNativeRepeatImageProbe(
-                        context.cacheDir, context.noBackupFilesDir, settings)
-                    val direct = ProtectedNativeImageIntake(
-                        context.cacheDir, context.noBackupFilesDir, settings)
+                    val combined = ProtectedNativeRepeatImageProbe(context.cacheDir, context.noBackupFilesDir, settings)
+                    val direct = ProtectedNativeImageIntake(context.cacheDir, context.noBackupFilesDir, settings)
                     val group = session.schema.groups.single()
                     val directText = session.schema.directTextPaths.single()
                     val directImage = session.schema.directImagePaths.single()
@@ -859,8 +847,7 @@ class ConfiguredRecordPreparationUiTest {
                     val green = png(android.graphics.Color.GREEN)
                     val red = png(android.graphics.Color.RED)
                     val blue = png(android.graphics.Color.BLUE)
-                    val dir = java.io.File(java.io.File(java.io.File(
-                        context.noBackupFilesDir, QuarantinedWorkDraftVault.VAULT_DIRECTORY),
+                    val dir = java.io.File(java.io.File(java.io.File(context.noBackupFilesDir, QuarantinedWorkDraftVault.VAULT_DIRECTORY),
                         binding.projectId), binding.workId)
                     fun snapshot() = dir.walkTopDown().filter { it.isFile }.associate {
                         it.relativeTo(dir).path to QuarantinedPrivateImageStore.digest(it.readBytes())
@@ -883,8 +870,7 @@ class ConfiguredRecordPreparationUiTest {
                         assertEquals(mapOf((a.rowId to photo) to 0, (b.rowId to photo) to 1),
                             evidence.imageOrdinals)
                         assertEquals(before, snapshot())
-                        val generations = ProtectedCommittedDraftStore(
-                            context.cacheDir, context.noBackupFilesDir, settings)
+                        val generations = ProtectedCommittedDraftStore(context.cacheDir, context.noBackupFilesDir, settings)
                         assertNull(generations.reopen(activeProjectId(), binding))
                         // Real app entry control, not a direct test-only commit.
                         var launchReady = false
@@ -945,8 +931,7 @@ class ConfiguredRecordPreparationUiTest {
                             editor.onActivity { activity ->
                                 assertTrue(editorWidgets(activity.window.decorView)
                                     .filterIsInstance<TextView>().any {
-                                        it.text.toString() == activity.getString(
-                                            R.string.private_combined_checkpoint, saved.generation)
+                                        it.text.toString() == activity.getString(R.string.private_combined_checkpoint, saved.generation)
                                     })
                             }
                         }
@@ -977,8 +962,7 @@ class ConfiguredRecordPreparationUiTest {
                         assertEquals(archived.filterKeys { it.startsWith("repeat-") },
                             cleared.filterKeys { it.startsWith("repeat-") })
                         assertEquals(cleared, snapshot())
-                        val failed = ProtectedCommittedDraftStore(
-                            context.cacheDir, context.noBackupFilesDir, settings) {
+                        val failed = ProtectedCommittedDraftStore(context.cacheDir, context.noBackupFilesDir, settings) {
                             throw IllegalStateException("Synthetic interruption before publication")
                         }
                         assertTrue(runCatching {
@@ -995,8 +979,7 @@ class ConfiguredRecordPreparationUiTest {
                         }.isFailure)
                         assertEquals(nextCommit, generations.reopen(activeProjectId(), binding))
                         assertEquals(cleared, snapshot())
-                        val generationDir = java.io.File(java.io.File(java.io.File(java.io.File(
-                            context.noBackupFilesDir, "recordwork-committed"), binding.projectId),
+                        val generationDir = java.io.File(java.io.File(java.io.File(java.io.File(context.noBackupFilesDir, "recordwork-committed"), binding.projectId),
                             binding.workId), nextCommit.generation)
                         val corrupt = generationDir.walkTopDown().single {
                             it.isFile && it.name == "private-answers.aesgcm"
@@ -1026,8 +1009,7 @@ class ConfiguredRecordPreparationUiTest {
                             setProperty("survivor", b.rowId)
                             setProperty("memberDigest", hash(memberB))
                             setProperty("memberImageDigest", bReceipt.sha256)
-                            setProperty("pointerDigest", QuarantinedPrivateImageStore.digest(
-                                java.io.File(generationDir.parentFile, "current.aesgcm").readBytes()))
+                            setProperty("pointerDigest", QuarantinedPrivateImageStore.digest(java.io.File(generationDir.parentFile, "current.aesgcm").readBytes()))
                             setProperty("pendingDigest", hash(connectedClient().load(project)
                                 .pendingWork.map { it.id }.sorted().joinToString("\n")))
                         }
@@ -1041,14 +1023,12 @@ class ConfiguredRecordPreparationUiTest {
                         blue.fill(0)
                     }
                 } else if (repeatImageExercise) {
-                    val session = JavaRosaPrivateRepeatAnswerSession(
-                        context.cacheDir, binding, authorized.plan, authorized.targetXFormXml)
+                    val session = JavaRosaPrivateRepeatAnswerSession(context.cacheDir, binding, authorized.plan, authorized.targetXFormXml)
                     val cipher = AndroidKeyStorePrivateDraftCipher()
                     val rows = QuarantinedRepeatRowVault(context.noBackupFilesDir, cipher)
                     val images = QuarantinedRepeatImageStore(context.noBackupFilesDir, cipher, rows)
                     val answers = QuarantinedRepeatAnswerStore(context.noBackupFilesDir, cipher, rows)
-                    val native = ProtectedNativeRepeatImageProbe(
-                        context.cacheDir, context.noBackupFilesDir, settings)
+                    val native = ProtectedNativeRepeatImageProbe(context.cacheDir, context.noBackupFilesDir, settings)
                     val group = session.schema.groups.single()
                     val path = group.imagePaths.single()
                     assertEquals("/data/members/photo", path)
@@ -1064,8 +1044,7 @@ class ConfiguredRecordPreparationUiTest {
                         answers.save(binding, session, second.rowId, mapOf(namePath to secondName)).values)
                     fun digest(value: String) = QuarantinedWorkDraftVault.sha256(value)
                     fun png(color: Int): ByteArray {
-                        val bitmap = android.graphics.Bitmap.createBitmap(
-                            16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+                        val bitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
                         return try {
                             bitmap.eraseColor(color)
                             java.io.ByteArrayOutputStream().use { output ->
@@ -1083,8 +1062,7 @@ class ConfiguredRecordPreparationUiTest {
                         val b = images.importSelectedImage(binding, session, second.rowId,
                             path, "image/png", blue.inputStream())
                         assertTrue(a.sha256 != b.sha256)
-                        val dir = java.io.File(java.io.File(java.io.File(
-                            context.noBackupFilesDir, QuarantinedWorkDraftVault.VAULT_DIRECTORY),
+                        val dir = java.io.File(java.io.File(java.io.File(context.noBackupFilesDir, QuarantinedWorkDraftVault.VAULT_DIRECTORY),
                             binding.projectId), binding.workId)
                         fun snapshot() = dir.walkTopDown().filter { it.isFile }.associate {
                             it.relativeTo(dir).path to QuarantinedPrivateImageStore.digest(it.readBytes())
@@ -1135,8 +1113,7 @@ class ConfiguredRecordPreparationUiTest {
                         answers.save(binding, session, second.rowId, mapOf(namePath to editedName))
                         val editedSnapshot = snapshot()
                         repeat(2) {
-                            val fresh = ProtectedNativeRepeatImageProbe(
-                                context.cacheDir, context.noBackupFilesDir, settings)
+                            val fresh = ProtectedNativeRepeatImageProbe(context.cacheDir, context.noBackupFilesDir, settings)
                                 .inspectCombined(activeProjectId(), binding)
                             assertEquals(mapOf((second.rowId to path) to 0), fresh.imageOrdinals)
                             assertEquals(mapOf(second.rowId to mapOf(namePath to digest(editedName))),
@@ -1161,9 +1138,8 @@ class ConfiguredRecordPreparationUiTest {
                             setProperty("blank", third.rowId)
                             setProperty("answerDigest", digest(editedName))
                             setProperty("imageDigest", b.sha256)
-                            setProperty("pendingDigest", digest(
-                                connectedClient().load(project).pendingWork.map { it.id }
-                                    .sorted().joinToString("\n")))
+                            setProperty("pendingDigest", digest(connectedClient().load(project).pendingWork.map { it.id }
+                                .sorted().joinToString("\n")))
                             editedSnapshot.forEach { (file, hash) ->
                                 setProperty("file." + file, hash)
                             }
@@ -1177,8 +1153,7 @@ class ConfiguredRecordPreparationUiTest {
                         blue.fill(0)
                     }
                 } else if (conditionalExercise) {
-                    val dir = java.io.File(java.io.File(java.io.File(
-                        context.noBackupFilesDir, QuarantinedWorkDraftVault.VAULT_DIRECTORY),
+                    val dir = java.io.File(java.io.File(java.io.File(context.noBackupFilesDir, QuarantinedWorkDraftVault.VAULT_DIRECTORY),
                         binding.projectId), binding.workId)
                     fun snapshot(): Map<String, String> = dir.walkTopDown()
                         .filter { it.isFile }.associate { file ->
@@ -1204,201 +1179,197 @@ class ConfiguredRecordPreparationUiTest {
                         it.name.startsWith("recordwork-native-controller-")
                     })
                 } else {
-                val evidence = probe.inspect(activeProjectId(), binding)
-                assertEquals(pending.id, evidence.workId)
-                assertEquals(binding.targetFormVersionId, evidence.targetFormVersionId)
-                assertEquals(binding.targetXFormSha256, evidence.targetXFormSha256)
-                assertEquals(setOf("/data/household_name", "/data/photo",
-                    "/data/children/child_name", "/data/children/child_age_text"),
-                    evidence.questionPaths)
-                assertEquals(setOf("/data/photo"), evidence.imagePaths)
-                assertEquals(setOf("/data/children"), evidence.repeatPaths)
-                assertEquals("/data/household_name", evidence.firstQuestionPath)
-                assertFalse(evidence.inMemoryAnswerVerified)
-                assertEquals(null, evidence.nextQuestionPath)
-                // Native answer entry must not register a draft, write XML
-                // or create an encrypted private scalar answer file. Capture
-                // the exact vault files before and after this RAM-only probe.
-                val dir = java.io.File(java.io.File(java.io.File(
-                    context.noBackupFilesDir, QuarantinedWorkDraftVault.VAULT_DIRECTORY),
-                    binding.projectId), binding.workId)
-                fun snapshot(): Map<String, String> = dir.walkTopDown()
-                    .filter { it.isFile }.associate { file ->
-                        file.relativeTo(dir).path to java.security.MessageDigest
-                            .getInstance("SHA-256").digest(file.readBytes())
-                            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    }
-                val originalFiles = snapshot()
-                val temporaryAnswer = "Synthetic native entry " + UUID.randomUUID()
-                val entered = probe.inspect(activeProjectId(), binding, temporaryAnswer)
-                assertTrue("Native answer must survive forward/back navigation",
-                    entered.inMemoryAnswerVerified)
-                assertEquals("/data/photo", entered.nextQuestionPath)
-                assertEquals(evidence.questionPaths, entered.questionPaths)
-                assertEquals(evidence.repeatPaths, entered.repeatPaths)
-                assertEquals(evidence.imagePaths, entered.imagePaths)
-                assertFalse(entered.canSave)
-                assertFalse(entered.canFinalize)
-                assertFalse(entered.canUpload)
-                // Another fresh native session must start blank, not reuse
-                // the discarded first session's answer or historical data.
-                val fresh = probe.inspect(activeProjectId(), binding,
-                    "Synthetic second session " + UUID.randomUUID())
-                assertTrue(fresh.inMemoryAnswerVerified)
-                val group = "/data/children"
-                val name = "$group/child_name"
-                val age = "$group/child_age_text"
-                val exercise = NativeRepeatExercise(
-                    groupPath = group,
-                    rows = listOf(
-                        mapOf(name to "Synthetic member A", age to "7"),
-                        mapOf(name to "Synthetic member B", age to "11")
-                    ),
-                    editedFirstPath = name,
-                    editedFirstValue = "Synthetic member A edited"
-                )
-                val repeated = probe.inspect(activeProjectId(), binding,
-                    "Synthetic repeat session " + UUID.randomUUID(), exercise)
-                assertTrue(repeated.inMemoryAnswerVerified)
-                assertTrue("Native repeat creation, edit and deletion must pass",
-                    repeated.inMemoryRepeatVerified)
-                assertEquals(2, repeated.repeatRowsBeforeDeletion)
-                assertEquals(1, repeated.repeatRowsAfterDeletion)
-                assertEquals(evidence.questionPaths, repeated.questionPaths)
-                assertFalse(repeated.canSave)
-                assertFalse(repeated.canFinalize)
-                assertFalse(repeated.canUpload)
-                // Repeat the complete exercise in a new controller: no
-                // previous native row values may survive in this session.
-                val repeatedFresh = probe.inspect(activeProjectId(), binding,
-                    "Synthetic fresh repeat session " + UUID.randomUUID(), exercise)
-                assertTrue(repeatedFresh.inMemoryRepeatVerified)
-                assertEquals(2, repeatedFresh.repeatRowsBeforeDeletion)
-                assertEquals(1, repeatedFresh.repeatRowsAfterDeletion)
-                assertEquals(originalFiles, snapshot())
-
-                // Native direct image answer references are qualified using
-                // real Android-generated JPEGs and the private AES-GCM store.
-                // No camera, ordinary ODK instance or plaintext file is used.
-                val media = ProtectedNativeImageIntake(
-                    context.cacheDir, context.noBackupFilesDir, settings
-                )
-                val photo = "/data/photo"
-                fun jpeg(color: Int): ByteArray {
-                    val bitmap = android.graphics.Bitmap.createBitmap(
-                        32, 32, android.graphics.Bitmap.Config.ARGB_8888
+                    val evidence = probe.inspect(activeProjectId(), binding)
+                    assertEquals(pending.id, evidence.workId)
+                    assertEquals(binding.targetFormVersionId, evidence.targetFormVersionId)
+                    assertEquals(binding.targetXFormSha256, evidence.targetXFormSha256)
+                    assertEquals(setOf("/data/household_name", "/data/photo",
+                        "/data/children/child_name", "/data/children/child_age_text"),
+                        evidence.questionPaths)
+                    assertEquals(setOf("/data/photo"), evidence.imagePaths)
+                    assertEquals(setOf("/data/children"), evidence.repeatPaths)
+                    assertEquals("/data/household_name", evidence.firstQuestionPath)
+                    assertFalse(evidence.inMemoryAnswerVerified)
+                    assertEquals(null, evidence.nextQuestionPath)
+                    // Native answer entry must not register a draft, write XML
+                    // or create an encrypted private scalar answer file. Capture
+                    // the exact vault files before and after this RAM-only probe.
+                    val dir = java.io.File(java.io.File(java.io.File(context.noBackupFilesDir, QuarantinedWorkDraftVault.VAULT_DIRECTORY),
+                        binding.projectId), binding.workId)
+                    fun snapshot(): Map<String, String> = dir.walkTopDown()
+                        .filter { it.isFile }.associate { file ->
+                            file.relativeTo(dir).path to java.security.MessageDigest
+                                .getInstance("SHA-256").digest(file.readBytes())
+                                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        }
+                    val originalFiles = snapshot()
+                    val temporaryAnswer = "Synthetic native entry " + UUID.randomUUID()
+                    val entered = probe.inspect(activeProjectId(), binding, temporaryAnswer)
+                    assertTrue("Native answer must survive forward/back navigation",
+                        entered.inMemoryAnswerVerified)
+                    assertEquals("/data/photo", entered.nextQuestionPath)
+                    assertEquals(evidence.questionPaths, entered.questionPaths)
+                    assertEquals(evidence.repeatPaths, entered.repeatPaths)
+                    assertEquals(evidence.imagePaths, entered.imagePaths)
+                    assertFalse(entered.canSave)
+                    assertFalse(entered.canFinalize)
+                    assertFalse(entered.canUpload)
+                    // Another fresh native session must start blank, not reuse
+                    // the discarded first session's answer or historical data.
+                    val fresh = probe.inspect(activeProjectId(), binding,
+                        "Synthetic second session " + UUID.randomUUID())
+                    assertTrue(fresh.inMemoryAnswerVerified)
+                    val group = "/data/children"
+                    val name = "$group/child_name"
+                    val age = "$group/child_age_text"
+                    val exercise = NativeRepeatExercise(
+                        groupPath = group,
+                        rows = listOf(
+                            mapOf(name to "Synthetic member A", age to "7"),
+                            mapOf(name to "Synthetic member B", age to "11")
+                        ),
+                        editedFirstPath = name,
+                        editedFirstValue = "Synthetic member A edited"
                     )
-                    try {
-                        bitmap.eraseColor(color)
-                        return java.io.ByteArrayOutputStream().use { output ->
-                            assertTrue(bitmap.compress(
-                                android.graphics.Bitmap.CompressFormat.JPEG, 90, output
-                            ))
+                    val repeated = probe.inspect(activeProjectId(), binding,
+                        "Synthetic repeat session " + UUID.randomUUID(), exercise)
+                    assertTrue(repeated.inMemoryAnswerVerified)
+                    assertTrue("Native repeat creation, edit and deletion must pass",
+                        repeated.inMemoryRepeatVerified)
+                    assertEquals(2, repeated.repeatRowsBeforeDeletion)
+                    assertEquals(1, repeated.repeatRowsAfterDeletion)
+                    assertEquals(evidence.questionPaths, repeated.questionPaths)
+                    assertFalse(repeated.canSave)
+                    assertFalse(repeated.canFinalize)
+                    assertFalse(repeated.canUpload)
+                    // Repeat the complete exercise in a new controller: no
+                    // previous native row values may survive in this session.
+                    val repeatedFresh = probe.inspect(activeProjectId(), binding,
+                        "Synthetic fresh repeat session " + UUID.randomUUID(), exercise)
+                    assertTrue(repeatedFresh.inMemoryRepeatVerified)
+                    assertEquals(2, repeatedFresh.repeatRowsBeforeDeletion)
+                    assertEquals(1, repeatedFresh.repeatRowsAfterDeletion)
+                    assertEquals(originalFiles, snapshot())
+
+                    // Native direct image answer references are qualified using
+                    // real Android-generated JPEGs and the private AES-GCM store.
+                    // No camera, ordinary ODK instance or plaintext file is used.
+                    val media = ProtectedNativeImageIntake(
+                        context.cacheDir, context.noBackupFilesDir, settings
+                    )
+                    val photo = "/data/photo"
+                    fun jpeg(color: Int): ByteArray {
+                        val bitmap = android.graphics.Bitmap.createBitmap(
+                            32, 32, android.graphics.Bitmap.Config.ARGB_8888
+                        )
+                        try {
+                            bitmap.eraseColor(color)
+                            return java.io.ByteArrayOutputStream().use { output ->
+                                assertTrue(bitmap.compress(
+                                    android.graphics.Bitmap.CompressFormat.JPEG, 90, output
+                                ))
+                                output.toByteArray()
+                            }
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                    val firstPhoto = jpeg(android.graphics.Color.RED)
+                    val secondPhoto = jpeg(android.graphics.Color.BLUE)
+                    assertEquals(null, media.inspect(activeProjectId(), binding, photo).directImageReceipt)
+                    assertTrue(runCatching {
+                        media.inspect(activeProjectId(), binding, photo, requireAsset = true)
+                    }.isFailure)
+                    assertEquals(originalFiles, snapshot())
+                    val firstReceipt = media.importSelectedImage(
+                        activeProjectId(), binding, photo, "image/jpeg", firstPhoto.inputStream()
+                    )
+                    assertEquals(firstPhoto.size, firstReceipt.bytes)
+                    assertEquals(QuarantinedPrivateImageStore.digest(firstPhoto), firstReceipt.sha256)
+                    assertFalse(firstReceipt.canSubmit)
+                    assertFalse(firstReceipt.canFinalize)
+                    val slot = dir.listFiles().orEmpty().single {
+                        it.name.startsWith("image-") && it.name.endsWith(".aesgcm")
+                    }
+                    val firstCipher = slot.readBytes()
+                    assertEquals(1, firstCipher[0].toInt())
+                    assertEquals(12, firstCipher[1].toInt())
+                    assertFalse(firstCipher.contentEquals(firstPhoto))
+                    val withFirstPhoto = snapshot()
+                    assertTrue(runCatching {
+                        media.importSelectedImage(activeProjectId(), binding, photo,
+                            "image/png", firstPhoto.inputStream())
+                    }.isFailure)
+                    assertTrue(runCatching {
+                        media.importSelectedImage(activeProjectId(), binding, name,
+                            "image/jpeg", secondPhoto.inputStream())
+                    }.isFailure)
+                    assertEquals(withFirstPhoto, snapshot())
+                    val secondReceipt = media.importSelectedImage(
+                        activeProjectId(), binding, photo, "image/jpeg", secondPhoto.inputStream()
+                    )
+                    assertEquals(QuarantinedPrivateImageStore.digest(secondPhoto), secondReceipt.sha256)
+                    assertFalse(firstReceipt.sha256 == secondReceipt.sha256)
+                    assertFalse(firstCipher.contentEquals(slot.readBytes()))
+                    val beforeRevisit = snapshot()
+                    val reread = media.inspect(activeProjectId(), binding, photo, requireAsset = true)
+                    assertEquals(beforeRevisit, snapshot())
+                    assertEquals(secondReceipt, reread.directImageReceipt)
+                    assertTrue(reread.nativeImageReferenceVerified)
+                    assertFalse(reread.canUpload)
+                    val store = QuarantinedPrivateImageStore(
+                        context.noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()
+                    )
+                    assertEquals(true, store.withVerifiedImage(binding, photo, listOf(photo)) {
+                        receipt, bytes -> receipt == secondReceipt && bytes.contentEquals(secondPhoto)
+                    })
+                    // Exercise a second supported format on the canonical intake
+                    // bridge, not a separate direct-store implementation.
+                    val pngBitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+                    val png = try {
+                        pngBitmap.eraseColor(android.graphics.Color.GREEN)
+                        java.io.ByteArrayOutputStream().use { output ->
+                            assertTrue(pngBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
                             output.toByteArray()
                         }
                     } finally {
-                        bitmap.recycle()
+                        pngBitmap.recycle()
                     }
-                }
-                val firstPhoto = jpeg(android.graphics.Color.RED)
-                val secondPhoto = jpeg(android.graphics.Color.BLUE)
-                assertEquals(null, media.inspect(activeProjectId(), binding, photo).directImageReceipt)
-                assertTrue(runCatching {
-                    media.inspect(activeProjectId(), binding, photo, requireAsset = true)
-                }.isFailure)
-                assertEquals(originalFiles, snapshot())
-                val firstReceipt = media.importSelectedImage(
-                    activeProjectId(), binding, photo, "image/jpeg", firstPhoto.inputStream()
-                )
-                assertEquals(firstPhoto.size, firstReceipt.bytes)
-                assertEquals(QuarantinedPrivateImageStore.digest(firstPhoto), firstReceipt.sha256)
-                assertFalse(firstReceipt.canSubmit)
-                assertFalse(firstReceipt.canFinalize)
-                val slot = dir.listFiles().orEmpty().single {
-                    it.name.startsWith("image-") && it.name.endsWith(".aesgcm")
-                }
-                val firstCipher = slot.readBytes()
-                assertEquals(1, firstCipher[0].toInt())
-                assertEquals(12, firstCipher[1].toInt())
-                assertFalse(firstCipher.contentEquals(firstPhoto))
-                val withFirstPhoto = snapshot()
-                assertTrue(runCatching {
-                    media.importSelectedImage(activeProjectId(), binding, photo,
-                        "image/png", firstPhoto.inputStream())
-                }.isFailure)
-                assertTrue(runCatching {
-                    media.importSelectedImage(activeProjectId(), binding, name,
-                        "image/jpeg", secondPhoto.inputStream())
-                }.isFailure)
-                assertEquals(withFirstPhoto, snapshot())
-                val secondReceipt = media.importSelectedImage(
-                    activeProjectId(), binding, photo, "image/jpeg", secondPhoto.inputStream()
-                )
-                assertEquals(QuarantinedPrivateImageStore.digest(secondPhoto), secondReceipt.sha256)
-                assertFalse(firstReceipt.sha256 == secondReceipt.sha256)
-                assertFalse(firstCipher.contentEquals(slot.readBytes()))
-                val beforeRevisit = snapshot()
-                val reread = media.inspect(activeProjectId(), binding, photo, requireAsset = true)
-                assertEquals(beforeRevisit, snapshot())
-                assertEquals(secondReceipt, reread.directImageReceipt)
-                assertTrue(reread.nativeImageReferenceVerified)
-                assertFalse(reread.canUpload)
-                val store = QuarantinedPrivateImageStore(
-                    context.noBackupFilesDir, AndroidKeyStorePrivateDraftCipher()
-                )
-                assertEquals(true, store.withVerifiedImage(binding, photo, listOf(photo)) {
-                    receipt, bytes -> receipt == secondReceipt && bytes.contentEquals(secondPhoto)
-                })
-                // Exercise a second supported format on the canonical intake
-                // bridge, not a separate direct-store implementation.
-                val pngBitmap = android.graphics.Bitmap.createBitmap(
-                    16, 16, android.graphics.Bitmap.Config.ARGB_8888)
-                val png = try {
-                    pngBitmap.eraseColor(android.graphics.Color.GREEN)
-                    java.io.ByteArrayOutputStream().use { output ->
-                        assertTrue(pngBitmap.compress(
-                            android.graphics.Bitmap.CompressFormat.PNG, 100, output))
-                        output.toByteArray()
-                    }
-                } finally {
-                    pngBitmap.recycle()
-                }
-                val pngReceipt = media.importSelectedImage(
-                    activeProjectId(), binding, photo, "image/png", png.inputStream()
-                )
-                assertEquals(QuarantinedPrivateImageStore.digest(png), pngReceipt.sha256)
-                assertTrue(pngReceipt.sha256 != secondReceipt.sha256)
-                val pngSnapshot = snapshot()
-                // Preserve #73's inverse MIME mismatch through the canonical
-                // per-operation authenticated intake, not the unguarded probe.
-                assertTrue(runCatching {
-                    media.importSelectedImage(activeProjectId(), binding, photo,
-                        "image/jpeg", png.inputStream())
-                }.isFailure)
-                assertEquals(pngSnapshot, snapshot())
-                assertEquals(pngReceipt, media.inspect(
-                    activeProjectId(), binding, photo, requireAsset = true).directImageReceipt)
-                assertEquals(pngSnapshot, snapshot())
-                assertEquals(true, store.withVerifiedImage(binding, photo, listOf(photo)) {
-                    receipt, bytes -> receipt == pngReceipt && bytes.contentEquals(png)
-                })
-                media.clear(activeProjectId(), binding, photo)
-                assertFalse(slot.exists())
-                assertEquals(null, media.inspect(activeProjectId(), binding, photo).directImageReceipt)
-                assertTrue(runCatching {
-                    media.inspect(activeProjectId(), binding, photo, requireAsset = true)
-                }.isFailure)
-                assertEquals(originalFiles, snapshot())
-                firstPhoto.fill(0)
-                secondPhoto.fill(0)
-                png.fill(0)
-                assertFalse(evidence.canSave)
-                assertFalse(evidence.canFinalize)
-                assertFalse(evidence.canUpload)
-                assertEquals(binding, vault.read(activeProjectId(), pending.id, scope))
-                assertFalse(context.cacheDir.listFiles().orEmpty().any {
-                    it.name.startsWith("recordwork-native-controller-")
-                })
+                    val pngReceipt = media.importSelectedImage(
+                        activeProjectId(), binding, photo, "image/png", png.inputStream()
+                    )
+                    assertEquals(QuarantinedPrivateImageStore.digest(png), pngReceipt.sha256)
+                    assertTrue(pngReceipt.sha256 != secondReceipt.sha256)
+                    val pngSnapshot = snapshot()
+                    // Preserve #73's inverse MIME mismatch through the canonical
+                    // per-operation authenticated intake, not the unguarded probe.
+                    assertTrue(runCatching {
+                        media.importSelectedImage(activeProjectId(), binding, photo,
+                            "image/jpeg", png.inputStream())
+                    }.isFailure)
+                    assertEquals(pngSnapshot, snapshot())
+                    assertEquals(pngReceipt, media.inspect(activeProjectId(), binding, photo, requireAsset = true).directImageReceipt)
+                    assertEquals(pngSnapshot, snapshot())
+                    assertEquals(true, store.withVerifiedImage(binding, photo, listOf(photo)) {
+                        receipt, bytes -> receipt == pngReceipt && bytes.contentEquals(png)
+                    })
+                    media.clear(activeProjectId(), binding, photo)
+                    assertFalse(slot.exists())
+                    assertEquals(null, media.inspect(activeProjectId(), binding, photo).directImageReceipt)
+                    assertTrue(runCatching {
+                        media.inspect(activeProjectId(), binding, photo, requireAsset = true)
+                    }.isFailure)
+                    assertEquals(originalFiles, snapshot())
+                    firstPhoto.fill(0)
+                    secondPhoto.fill(0)
+                    png.fill(0)
+                    assertFalse(evidence.canSave)
+                    assertFalse(evidence.canFinalize)
+                    assertFalse(evidence.canUpload)
+                    assertEquals(binding, vault.read(activeProjectId(), pending.id, scope))
+                    assertFalse(context.cacheDir.listFiles().orEmpty().any {
+                        it.name.startsWith("recordwork-native-controller-")
+                    })
                 }
             }
             if (openEditor) {
@@ -1443,7 +1414,9 @@ class ConfiguredRecordPreparationUiTest {
                                     (0 until view.childCount).flatMap {
                                         descendants(view.getChildAt(it))
                                     }
-                                } else emptyList()
+                                } else {
+                                    emptyList()
+                                }
                             val widgets = descendants(root)
                             val save = widgets.filterIsInstance<Button>().singleOrNull {
                                 it.text.toString() ==
@@ -1455,8 +1428,7 @@ class ConfiguredRecordPreparationUiTest {
                                 assertTrue("Independent visit must start without old answers",
                                     fields.single().text.isEmpty())
                                 assertTrue(widgets.filterIsInstance<TextView>().any {
-                                    it.text.toString() == resumed.getString(
-                                        R.string.private_text_editor_never_submit)
+                                    it.text.toString() == resumed.getString(R.string.private_text_editor_never_submit)
                                 })
                                 assertFalse(widgets.filterIsInstance<Button>().any {
                                     it.visibility == View.VISIBLE && it.text.toString() ==
@@ -1569,20 +1541,18 @@ class ConfiguredRecordPreparationUiTest {
                     evidence.store(it, "Synthetic editor restart checkpoint: no answer data")
                     it.fd.sync()
                 }
-
-
             }
             assertEquals(before.pendingWork.map { it.id }.toSet(),
                 connectedClient().load(project).pendingWork.map { it.id }.toSet())
         }
     }
 
-
-
     private fun editorWidgets(view: View): List<View> =
         listOf(view) + if (view is android.view.ViewGroup) {
             (0 until view.childCount).flatMap { editorWidgets(view.getChildAt(it)) }
-        } else emptyList()
+        } else {
+            emptyList()
+        }
 
     // Exercise the actual Android parser, not only the desktop unit-test
     // provider. These synthetic inputs do not resolve external resources.
@@ -1659,8 +1629,11 @@ class ConfiguredRecordPreparationUiTest {
         }
         val sourceXml = payload.getString("sourceXml")
         val targetXml = payload.getString("targetXFormXml")
-        val original = if (payload.isNull("sourceXFormXml")) null
-            else payload.getString("sourceXFormXml")
+        val original = if (payload.isNull("sourceXFormXml")) {
+            null
+        } else {
+            payload.getString("sourceXFormXml")
+        }
         val targetId = payload.getString("targetFormId")
         val targetVersion = payload.getString("targetFormVersion")
         checked("CROSS_VERSION_ASSESSMENT") {

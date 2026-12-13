@@ -87,7 +87,7 @@ internal class ProtectedSubmissionReceiptStore(
         }
 
     private fun publish(area: File, binding: QuarantinedWorkDraft, receipt: ProtectedSubmittedReceipt,
-                        allowAbandoned: Boolean): ProtectedSubmittedReceipt {
+        allowAbandoned: Boolean): ProtectedSubmittedReceipt {
         val target = File(area, "submitted-receipt.aesgcm")
         val pending = File(area, ".submitted-receipt-write")
         require(!Files.isSymbolicLink(target.toPath()) && !Files.isSymbolicLink(pending.toPath()))
@@ -151,7 +151,9 @@ internal class ProtectedSubmissionReceiptStore(
             val finalState = if (state == ProtectedReconciliationState.LINKED_RECORD_VISIBLE &&
                 !remote.completedVisit(projectId, binding, requireNotNull(child))) {
                 ProtectedReconciliationState.CONFLICT
-            } else state
+            } else {
+                state
+            }
             // Repeat the bounded snapshot; do not return a positive finding
             // across a changing server record or account context.
             val repeated = remote.load(projectId)
@@ -170,14 +172,15 @@ internal class ProtectedSubmissionReceiptStore(
 
     companion object {
         /** Metadata classification only; LINKED requires separate timeline corroboration. */
-        internal fun classifySnapshot(b: QuarantinedWorkDraft, snapshot: RemoteRecordSnapshot):
-            Pair<ProtectedReconciliationState, RemoteRecord?> {
+        internal fun classifySnapshot(b: QuarantinedWorkDraft, snapshot: RemoteRecordSnapshot): Pair<ProtectedReconciliationState, RemoteRecord?> {
             val records = snapshot.records
             val pending = snapshot.pendingWork
             val conflict = ProtectedReconciliationState.CONFLICT to null
             val unknown = ProtectedReconciliationState.INDETERMINATE to null
             if (records.map { it.submissionId }.toSet().size != records.size ||
-                pending.map { it.id }.toSet().size != pending.size) return conflict
+                pending.map { it.id }.toSet().size != pending.size) {
+                return conflict
+            }
             val source = records.singleOrNull { it.submissionId == b.sourceSubmissionId }
                 ?: return unknown
             if (source.instanceId != b.sourceInstanceId) return conflict
@@ -185,12 +188,16 @@ internal class ProtectedSubmissionReceiptStore(
             val work = pending.singleOrNull { it.id == b.workId }
             if (work != null && (work.sourceSubmissionId != b.sourceSubmissionId ||
                     work.targetFormVersionId != b.targetFormVersionId ||
-                    work.type != RecordWorkType.FOLLOW_UP || work.visitKey != b.visitKey)) return conflict
+                    work.type != RecordWorkType.FOLLOW_UP || work.visitKey != b.visitKey)) {
+                return conflict
+            }
             if (children.size > 1) return conflict
             val child = children.singleOrNull()
             if (child != null) {
                 if (work != null || child.submissionId == source.submissionId ||
-                    child.formId != source.formId || child.formVersionId != b.targetFormVersionId) return conflict
+                    child.formId != source.formId || child.formVersionId != b.targetFormVersionId) {
+                    return conflict
+                }
                 return ProtectedReconciliationState.LINKED_RECORD_VISIBLE to child
             }
             return if (work == null) unknown else ProtectedReconciliationState.READY_WITHOUT_VISIBLE_RECORD to null
@@ -205,7 +212,7 @@ internal class ProtectedSubmissionReceiptStore(
             b.validationTransfers == 0 && !b.requiresDeprecatedId && !b.visitKey.isNullOrBlank() &&
             user.isNotBlank() && !values.getString(ProjectKeys.KEY_PASSWORD).isNullOrBlank() &&
             QuarantinedWorkDraftVault.sha256(projectId + "\n" + paths.records() + "\n" + user) ==
-                b.actorContextSha256 &&
+            b.actorContextSha256 &&
             QuarantinedWorkDraftVault(root).read(projectId, b.workId, b.actorContextSha256) == b)
     }
 
@@ -261,9 +268,13 @@ internal class ProtectedSubmissionReceiptStore(
         r.targetFormVersionId).joinToString("\n").toByteArray(Charsets.UTF_8)
 
     private fun aad(b: QuarantinedWorkDraft, domain: String) =
-        (if (domain == "DC_SUBMISSION_ATTEMPT_V1") listOf(domain, b.projectId,
-            b.actorContextSha256, b.workId) else listOf(domain, b.projectId,
-            b.actorContextSha256, b.workId, b.sourceSubmissionId, b.sourceInstanceId,
-            b.targetFormVersionId, b.targetXFormSha256, b.reservedInstanceId,
-            b.visitKey.orEmpty())).joinToString("\n").toByteArray(Charsets.UTF_8)
+        (if (domain == "DC_SUBMISSION_ATTEMPT_V1") {
+            listOf(domain, b.projectId,
+                b.actorContextSha256, b.workId)
+        } else {
+            listOf(domain, b.projectId,
+                b.actorContextSha256, b.workId, b.sourceSubmissionId, b.sourceInstanceId,
+                b.targetFormVersionId, b.targetXFormSha256, b.reservedInstanceId,
+                b.visitKey.orEmpty())
+        }).joinToString("\n").toByteArray(Charsets.UTF_8)
 }

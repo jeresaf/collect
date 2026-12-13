@@ -48,7 +48,7 @@ class JavaRosaPrivateImageFieldProbeTest {
             $extraControl
           </h:body>
         </h:html>
-    """.trimIndent()
+        """.trimIndent()
 
     private fun probe(
         form: String = xform(),

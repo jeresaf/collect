@@ -1,5 +1,6 @@
 package org.odk.collect.android.recordwork
 
+import android.util.Base64
 import org.json.JSONArray
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
@@ -9,9 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
-import android.util.Base64
 
-/** Server-owned records, never local ODK draft/instance identities. */
 /**
  * A point-in-time hint from the backend. UNKNOWN is intentionally not treated
  * as CURRENT; older server releases have no revision-admission field.
@@ -20,6 +19,7 @@ import android.util.Base64
  */
 enum class RemoteAmendmentRevision { CURRENT, SUPERSEDED, UNKNOWN }
 
+/** Server-owned records, never local ODK draft/instance identities. */
 data class RemoteRecord(
     val submissionId: String,
     val instanceId: String,
@@ -100,7 +100,7 @@ class RecordWorkReadOnlyClient(
     // Scoped, authenticated relationship corroboration. The timeline is
     // separate from the bounded record and pending-work lists.
     internal fun completedVisit(projectId: String, binding: QuarantinedWorkDraft,
-                                child: RemoteRecord): Boolean {
+        child: RemoteRecord): Boolean {
         val values = settingsProvider.getUnprotectedSettings(projectId)
         val paths = RecordWorkApiPaths.fromProjectUrl(values.getString(ProjectKeys.KEY_SERVER_URL).orEmpty())
         val user = values.getString(ProjectKeys.KEY_USERNAME).orEmpty()
@@ -109,7 +109,7 @@ class RecordWorkReadOnlyClient(
             user.none { it == ':' || it == '\n' || it == '\r' } &&
             password.none { it == '\n' || it == '\r' } &&
             QuarantinedWorkDraftVault.sha256(projectId + "\n" + paths.records() + "\n" + user) ==
-                binding.actorContextSha256)
+            binding.actorContextSha256)
         val array = JSONArray(fetch(paths.timeline(binding.sourceSubmissionId), user, password))
         require(array.length() <= 100)
         val matching = (0 until array.length()).map { array.getJSONObject(it) }.filter {
@@ -128,7 +128,7 @@ class RecordWorkReadOnlyClient(
 
     /** Exact project/account scoped GET; no receipt or submission authority. */
     internal fun completionEvidence(projectId: String, binding: QuarantinedWorkDraft,
-                                    child: RemoteRecord): RemoteCompletionEvidence {
+        child: RemoteRecord): RemoteCompletionEvidence {
         fun account(): Triple<String, String, String> {
             val values = settingsProvider.getUnprotectedSettings(projectId)
             val paths = RecordWorkApiPaths.fromProjectUrl(values.getString(ProjectKeys.KEY_SERVER_URL).orEmpty())
@@ -139,7 +139,7 @@ class RecordWorkReadOnlyClient(
                 user.isNotBlank() && password.isNotBlank() &&
                 user.none { it == ':' || it.isISOControl() } && password.none { it.isISOControl() } &&
                 QuarantinedWorkDraftVault.sha256(projectId + "\n" + paths.records() + "\n" + user) ==
-                    binding.actorContextSha256)
+                binding.actorContextSha256)
             return Triple(paths.completionEvidence(binding.workId), user, password)
         }
         val (url, user, password) = account()

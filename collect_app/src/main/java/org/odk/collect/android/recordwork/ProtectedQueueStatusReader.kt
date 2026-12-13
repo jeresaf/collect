@@ -32,8 +32,11 @@ internal class ProtectedQueueStatusReader(
                 when (result.state) {
                     RemoteProtectedAttemptState.RESERVED_UNBOUND -> Status.PREPARATION_INCOMPLETE
                     RemoteProtectedAttemptState.BOUND_EXACT_CONTENT_ADMISSIBLE ->
-                        if (entry.state == ProtectedSubmissionQueue.State.RECEIPT_RECHECK)
-                            Status.CONFLICT else Status.EXACT_CONTENT_ADMISSIBLE
+                        if (entry.state == ProtectedSubmissionQueue.State.RECEIPT_RECHECK) {
+                            Status.CONFLICT
+                        } else {
+                            Status.EXACT_CONTENT_ADMISSIBLE
+                        }
                     RemoteProtectedAttemptState.COMPLETED_VERIFIED -> Status.SERVER_COMPLETED
                 }
             } catch (failure: ProtectedAttemptHttpException) {

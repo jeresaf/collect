@@ -33,9 +33,9 @@ internal class ProtectedBoundAttemptStore(
     private val hash = Regex("[0-9a-f]{64}")
 
     private data class Request(val id: String, val generation: String, val packageSha: String,
-                               val ciphertextSha: String)
+        val ciphertextSha: String)
     private data class Server(val attemptId: String, val actorId: String, val formId: String,
-                              val projectId: String, val wire: String)
+        val projectId: String, val wire: String)
 
     /** Explicit start on a fresh, already finalized and authenticated package. */
     fun prepare(b: QuarantinedWorkDraft, generation: String, packageSha: String): ProtectedBoundAttempt =
@@ -62,7 +62,9 @@ internal class ProtectedBoundAttemptStore(
             val local = localContent(b, request)
             val serverFile = File(area(b), SERVER)
             require(!Files.isSymbolicLink(serverFile.toPath()))
-            val server = if (serverFile.exists()) readServer(b) else {
+            val server = if (serverFile.exists()) {
+                readServer(b)
+            } else {
                 val reservation = remote.reserve(b, request.id)
                 checkIdentity(b, request, reservation)
                 require(reservation.acceptedSubmissionId == null)
@@ -99,9 +101,8 @@ internal class ProtectedBoundAttemptStore(
      * monitor as all draft edits. No caller-supplied status can grant access.
      * No retry after a local receipt, even if the server reports READY. */
     internal fun withAdmittedContent(b: QuarantinedWorkDraft, expectedAttemptId: String,
-                                     expectedWire: String,
-                                     consume: (ProtectedBoundAttempt, ProtectedSubmittedReceipt, ByteArray) -> ProtectedTransportResult):
-        ProtectedTransportResult = synchronized(ProtectedDraftComponentLock.monitor) {
+        expectedWire: String,
+        consume: (ProtectedBoundAttempt, ProtectedSubmittedReceipt, ByteArray) -> ProtectedTransportResult): ProtectedTransportResult = synchronized(ProtectedDraftComponentLock.monitor) {
         require(noReceipt(b))
         val r = readRequest(b)
         val s = readServer(b)
@@ -173,8 +174,7 @@ internal class ProtectedBoundAttemptStore(
 
     private fun receiptFor(b: QuarantinedWorkDraft, r: Request, s: Server, child: String) =
         localReceipt(b, r).copy(
-            attemptSha256 = QuarantinedPrivateImageStore.digest(
-                (r.id + "\n" + s.attemptId + "\n" + s.wire).toByteArray(Charsets.UTF_8)),
+            attemptSha256 = QuarantinedPrivateImageStore.digest((r.id + "\n" + s.attemptId + "\n" + s.wire).toByteArray(Charsets.UTF_8)),
             submissionId = child)
 
     private fun receiptValues(receipt: ProtectedSubmittedReceipt) =
@@ -187,8 +187,8 @@ internal class ProtectedBoundAttemptStore(
     }
 
     private fun result(b: QuarantinedWorkDraft, r: Request, s: Server,
-                       local: ProtectedAttemptedPackageEvidence,
-                       status: RemoteProtectedAttemptStatus): ProtectedBoundAttempt {
+        local: ProtectedAttemptedPackageEvidence,
+        status: RemoteProtectedAttemptStatus): ProtectedBoundAttempt {
         checkStatus(b, r, s, local, status)
         require(readRequest(b) == r && readServer(b) == s && localContent(b, r) == local)
         return ProtectedBoundAttempt(status.state, s.attemptId, r.generation, r.packageSha,
@@ -196,7 +196,7 @@ internal class ProtectedBoundAttemptStore(
     }
 
     private fun checkStatus(b: QuarantinedWorkDraft, r: Request, s: Server,
-                            local: ProtectedAttemptedPackageEvidence, status: RemoteProtectedAttemptStatus) {
+        local: ProtectedAttemptedPackageEvidence, status: RemoteProtectedAttemptStatus) {
         val a = status.attempt
         checkIdentity(b, r, a, s)
         require(wire(b, a, local) == s.wire)
@@ -210,12 +210,14 @@ internal class ProtectedBoundAttemptStore(
     }
 
     private fun checkIdentity(b: QuarantinedWorkDraft, r: Request, a: RemoteProtectedAttempt,
-                              s: Server? = null) {
+        s: Server? = null) {
         require(a.projectId == remote.serverProjectId(b) && a.workId == b.workId &&
             a.clientRequestId == r.id && a.sourceId == b.sourceSubmissionId &&
             a.targetVersionId == b.targetFormVersionId && a.instanceId == b.reservedInstanceId)
-        if (s != null) require(a.attemptId == s.attemptId && a.actorId == s.actorId &&
-            a.formId == s.formId && a.projectId == s.projectId)
+        if (s != null) {
+            require(a.attemptId == s.attemptId && a.actorId == s.actorId &&
+                a.formId == s.formId && a.projectId == s.projectId)
+        }
     }
 
     private fun wire(b: QuarantinedWorkDraft, a: RemoteProtectedAttempt, local: ProtectedAttemptedPackageEvidence) =
@@ -262,8 +264,7 @@ internal class ProtectedBoundAttemptStore(
         require(file.isFile && !Files.isSymbolicLink(file.toPath()) &&
             file.canonicalFile == file.absoluteFile && file.length() in 30..4096L)
         val clear = cipher.open(file.readBytes(), aad(b, name))
-        try { return String(clear, Charsets.UTF_8).split("\n") }
-        finally { clear.fill(0) }
+        try { return String(clear, Charsets.UTF_8).split("\n") } finally { clear.fill(0) }
     }
 
     private fun readRequest(b: QuarantinedWorkDraft): Request {

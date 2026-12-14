@@ -35,6 +35,28 @@ class ExplicitMappingAuthorizationVerifierTest {
             verifier.sha256(bytes))
     }
 
+    @Test fun restrictedDeliveryVectorAndTampering() {
+        val envelope = ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope(v2,
+            Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(64)))
+        val receipt = ExplicitMappingRestrictedDeliveryVerifier.Receipt(id(11), id(1), id(4), id(12))
+        val answers = mapOf("/data/renamed" to " synthetic café ")
+        val commitment = ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, answers)
+        assertEquals("c29461bd87c55e3e898cb113f334c461c523e6c92923b842483a1924bbee9d6e", commitment)
+        org.junit.Assert.assertNotEquals(commitment,
+            ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt.copy(requestId = id(13)), answers))
+        org.junit.Assert.assertNotEquals(commitment,
+            ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, mapOf("/data/renamed" to "changed")))
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, answers + ("/data/extra" to "hidden"))
+        }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt.copy(grantId = id(14)), answers)
+        }
+        assertEquals("BLOCKED_RESTRICTED_DELIVERY_EVIDENCE",
+            ExplicitMappingRestrictedDeliveryVerifier.inspect(envelope, receipt, answers, "", receipt,
+                commitment, null, null, 1790000002, null).state)
+    }
+
     @Test fun consentBoundSignatureRejectsSubstitutionTamperingAndVeto() {
         val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         fun sign(bytes: ByteArray): String {

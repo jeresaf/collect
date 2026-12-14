@@ -8,11 +8,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
-# Supersede only cleanup-branch runs, without cancelling historical evidence
-# runs or cross-repository PRs. Contract and connected workflows stay separate.
+# Supersede obsolete candidate runs on active development branches only.
+# Historical run-id groups and other branches remain independent.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification')) && 'latest' || github.run_id }}
-  cancel-in-progress: ${{ ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification')) }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ ((github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' || (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification')) && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ ((github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' || (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification')) }}
 
 permissions:
   contents: read
@@ -143,7 +143,9 @@ jobs:
     name: Android PostgreSQL HTTPS (${{ matrix.ack-profile }})
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Mapping qualification uses two waves if runner capacity permits.
+      # Preserve the historical branches' existing scheduling policy.
+      max-parallel: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && 8 || 4 }}
       matrix:
         ack-profile: [acknowledged, lost-response, interrupted-upload, interrupted-upstream, bound-acknowledged, bound-lost-response, bound-interrupted-upload, bound-interrupted-upstream, bound-amendment, bound-amendment-lost-response, bound-amendment-interrupted-upload, bound-amendment-interrupted-upstream, bound-server-crash, bound-amendment-server-crash]
     env:

@@ -46,6 +46,26 @@ jobs:
           assert s.count("mavenCentral()") == 2
           p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
           PY
+      - name: Restore Robolectric runtime SDK cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: u08-robolectric-sdk-v1-${{ runner.os }}-${{ hashFiles('collect_app/gradle.lockfile', 'collect_app/src/test/resources/robolectric.properties') }}
+      - name: Configure Robolectric runtime resolver and full failure diagnostics
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/u08-robolectric-ci.gradle <<'GRADLE'
+          allprojects {
+              tasks.withType(Test).configureEach {
+                  systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+                  testLogging {
+                      exceptionFormat = 'full'
+                      showCauses = true
+                      showStackTraces = true
+                  }
+              }
+          }
+          GRADLE
       - name: Prefetch locked Robolectric runtime artifact before tests
         run: bash ci/u08-contract-dependency-preflight.sh
       - name: Client contract and existing recovery regressions

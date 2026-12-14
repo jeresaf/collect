@@ -37,6 +37,8 @@ jobs:
             ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
           fi
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
       - name: Use primary Maven Central in disposable runner
         run: |
           python3 - <<'PY'
@@ -46,6 +48,17 @@ jobs:
           assert s.count("mavenCentral()") == 2
           p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
           PY
+      # Cache resolved Gradle module metadata and artifacts independently of candidate SHA.
+      # Keep locked dependency resolution and the real test tasks mandatory.
+      - name: Restore locked contract Gradle modules
+        id: contract-modules
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-contract-modules-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}
       - name: Restore Robolectric runtime SDK cache
         uses: actions/cache@v4
         with:
@@ -79,6 +92,15 @@ jobs:
       - name: Opt-in amendment native metadata and wire contract
         run: |
           bash ci/u06-gradle-acquisition-retry.sh :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Save successfully resolved locked contract Gradle modules
+        if: success() && steps.contract-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: ${{ steps.contract-modules.outputs.cache-primary-key }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:

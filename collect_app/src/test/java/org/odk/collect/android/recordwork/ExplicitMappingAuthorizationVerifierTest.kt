@@ -24,6 +24,59 @@ class ExplicitMappingAuthorizationVerifierTest {
         identity, manifest("/data/former"), id(9), "e".repeat(64), "f".repeat(64), 1790000120
     )
 
+    private val v2 = ExplicitMappingAuthorizationVerifier.ConsentBoundScope(scope,
+        ExplicitMappingAuthorizationVerifier.ConsentBinding("8".repeat(64), "7".repeat(64),
+            "synthetic-verifier", 1789999990, 1790000090))
+
+    @Test fun consentBoundVectorMatchesBackendFraming() {
+        val bytes = verifier.canonicalBytes(v2)
+        assertEquals(1296, bytes.size)
+        assertEquals("c0b7920296287c3847f8819675851aacfdcb9cb7ebce430a333c1f208693da6d",
+            verifier.sha256(bytes))
+    }
+
+    @Test fun consentBoundSignatureRejectsSubstitutionTamperingAndVeto() {
+        val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        fun sign(bytes: ByteArray): String {
+            val signer = Signature.getInstance("Ed25519")
+            signer.initSign(keys.private)
+            signer.update(bytes)
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign())
+        }
+        val envelope = ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope(v2,
+            sign(verifier.canonicalBytes(v2)))
+        val expected = ExplicitMappingAuthorizationVerifier.Expected(
+            verifier.sha256(verifier.canonicalBytes(v2)), id(9), "synthetic-key")
+        val allow = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { grant, key, consent ->
+            assertEquals(id(1), grant)
+            assertEquals("synthetic-key", key)
+            assertEquals("7".repeat(64), consent)
+            false
+        }
+        val evidence = verifier.inspectV2(envelope, keys.public, expected, 1790000002, allow)
+        assertEquals("VERIFIED_CONSENT_BOUND_V2_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT", evidence.state)
+        assertFalse(evidence.canReadHistoricalAnswers)
+        assertFalse(evidence.canTransfer)
+        assertFalse(evidence.canUpload)
+        val substitute = envelope.copy(signatureBase64Url = sign(verifier.canonicalBytes(scope)))
+        assertEquals("BLOCKED_BAD_SIGNATURE", verifier.inspectV2(substitute,
+            keys.public, expected, 1790000002, allow).state)
+        val altered = v2.copy(consent = v2.consent.copy(verificationEvidenceSha256 = "6".repeat(64)))
+        assertEquals("BLOCKED_BAD_SIGNATURE", verifier.inspectV2(envelope.copy(scope = altered),
+            keys.public, expected, 1790000002, allow).state)
+        assertEquals("BLOCKED_CONTEXT_OR_EVIDENCE_DRIFT", verifier.inspectV2(
+            ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope(altered,
+                sign(verifier.canonicalBytes(altered))), keys.public, expected, 1790000002, allow).state)
+        assertEquals("BLOCKED_NOT_YET_VALID_OR_EXPIRED", verifier.inspectV2(envelope,
+            keys.public, expected, 1790000060, allow).state)
+        assertEquals("BLOCKED_REVOKED_WITHDRAWN_OR_DENIED", verifier.inspectV2(envelope,
+            keys.public, expected, 1790000002) { _, _, _ -> true }.state)
+        assertEquals("BLOCKED_VETO_UNAVAILABLE", verifier.inspectV2(envelope,
+            keys.public, expected, 1790000002) { _, _, _ -> error("synthetic outage") }.state)
+        assertEquals("BLOCKED_MISSING_VERIFICATION_CONTEXT", verifier.inspectV2(envelope,
+            keys.public, expected, 1790000002, null).state)
+    }
+
     @Test fun canonicalVectorMatchesBackendFraming() {
         val bytes = verifier.canonicalBytes(scope)
         assertEquals(1074, bytes.size)

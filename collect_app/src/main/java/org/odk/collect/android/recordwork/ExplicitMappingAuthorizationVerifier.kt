@@ -4,10 +4,11 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.security.KeyFactory
 import java.security.MessageDigest
-import java.security.Security
 import java.security.PublicKey
-import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
+import org.bouncycastle.crypto.signers.Ed25519Signer
 import java.util.Base64
 import java.util.UUID
 
@@ -103,28 +104,28 @@ object ExplicitMappingAuthorizationVerifier {
         val canUpload: Boolean get() = false
     }
 
-    /**
-     * Import an externally provisioned Ed25519 SPKI, not an Android Keystore
-     * key handle. Android may advertise a KeyFactory that cannot import SPKI.
-     * The caller must authenticate the key independently before inspection.
-     */
+    // Use the existing locked upstream BC library, not Android's globally
+    // registered legacy BC/Keystore providers. Never register a global provider.
+    private val ed25519Provider by lazy { BouncyCastleProvider() }
+    private val spkiPrefix = byteArrayOf(
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
+    )
+
+    private fun rawPublicKey(encoded: ByteArray): ByteArray? {
+        if (encoded.size != spkiPrefix.size + 32 ||
+            !encoded.copyOfRange(0, spkiPrefix.size).contentEquals(spkiPrefix)) return null
+        return encoded.copyOfRange(spkiPrefix.size, encoded.size)
+    }
+
+    /** Import authenticated external Ed25519 SPKI, never a Keystore handle. */
     fun importPublicKey(encoded: ByteArray): PublicKey? {
-        // RFC 8410: Ed25519 SubjectPublicKeyInfo, absent parameters, 32-byte key.
-        val prefix = byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00)
-        if (encoded.size != prefix.size + 32 || !encoded.copyOfRange(0, prefix.size).contentEquals(prefix)) {
-            return null
+        if (rawPublicKey(encoded) == null) return null
+        return try {
+            KeyFactory.getInstance("Ed25519", ed25519Provider)
+                .generatePublic(X509EncodedKeySpec(encoded))
+        } catch (_: Exception) {
+            null
         }
-        for (provider in Security.getProviders()) {
-            if (provider.name == "AndroidKeyStore") continue
-            try {
-                val key = KeyFactory.getInstance("Ed25519", provider)
-                    .generatePublic(X509EncodedKeySpec(encoded))
-                if (key.encoded?.contentEquals(encoded) == true) return key
-            } catch (_: java.security.GeneralSecurityException) {
-                // Try another installed provider; never change the algorithm.
-            }
-        }
-        return null
     }
 
     fun inspect(
@@ -141,10 +142,12 @@ object ExplicitMappingAuthorizationVerifier {
         val identity = scope.identity
         val bytes = canonicalBytes(scope)
         try {
-            val verifier = Signature.getInstance("Ed25519")
-            verifier.initVerify(trustedKey)
-            verifier.update(bytes)
-            if (!verifier.verify(Base64.getUrlDecoder().decode(envelope.signatureBase64Url))) {
+            val raw = trustedKey.encoded?.let(::rawPublicKey)
+                ?: return Evidence("BLOCKED_UNTRUSTED_KEY_OR_SIGNATURE")
+            val verifier = Ed25519Signer()
+            verifier.init(false, Ed25519PublicKeyParameters(raw, 0))
+            verifier.update(bytes, 0, bytes.size)
+            if (!verifier.verifySignature(Base64.getUrlDecoder().decode(envelope.signatureBase64Url))) {
                 return Evidence("BLOCKED_BAD_SIGNATURE")
             }
         } catch (_: Exception) {

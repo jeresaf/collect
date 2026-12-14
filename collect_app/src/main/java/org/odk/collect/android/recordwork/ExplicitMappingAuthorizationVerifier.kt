@@ -171,6 +171,102 @@ object ExplicitMappingAuthorizationVerifier {
         return Evidence("VERIFIED_EXPLICIT_SIGNATURE_ONLY_NO_OPERATIONAL_GRANT")
     }
 
+    data class ConsentBinding(
+        val subjectReferenceSha256: String,
+        val verificationEvidenceSha256: String,
+        val verifierReference: String,
+        val verifiedAt: Long,
+        val expiresAt: Long
+    ) {
+        init {
+            require(hash.matches(subjectReferenceSha256) && hash.matches(verificationEvidenceSha256))
+            require(verifierReference.matches(Regex("[A-Za-z0-9_.:-]{1,128}")))
+            require(expiresAt > verifiedAt)
+        }
+    }
+
+    data class ConsentBoundScope(val mapping: Scope, val consent: ConsentBinding) {
+        init {
+            require(consent.verificationEvidenceSha256 != mapping.consentEvidenceSha256)
+            require(consent.verifiedAt <= mapping.identity.issuedAt &&
+                consent.expiresAt <= mapping.consentExpiresAt &&
+                mapping.identity.expiresAt <= consent.expiresAt)
+        }
+    }
+
+    data class ConsentBoundEnvelope(val scope: ConsentBoundScope, val signatureBase64Url: String) {
+        init {
+            // Reuse the strict canonical signature encoding contract, not V1 verification.
+            Envelope(scope.mapping, signatureBase64Url)
+        }
+    }
+
+    fun interface ConsentBoundVeto {
+        fun isBlocked(grantId: String, keyId: String, verificationEvidenceSha256: String): Boolean
+    }
+
+    fun canonicalBytes(scope: ConsentBoundScope): ByteArray {
+        val result = ByteArrayOutputStream()
+        DataOutputStream(result).use { out ->
+            out.frame("DATA_COLLECTOR_EXPLICIT_CONSENT_BOUND_V2".toByteArray(Charsets.US_ASCII))
+            out.frame(canonicalBytes(scope.mapping))
+            out.frame(scope.consent.subjectReferenceSha256.toByteArray(Charsets.US_ASCII))
+            out.frame(scope.consent.verificationEvidenceSha256.toByteArray(Charsets.US_ASCII))
+            out.frame(scope.consent.verifierReference.toByteArray(Charsets.US_ASCII))
+            out.writeLong(scope.consent.verifiedAt)
+            out.writeLong(scope.consent.expiresAt)
+        }
+        return result.toByteArray()
+    }
+
+    /**
+     * V2 evidence only. Expected fingerprint and key must originate in
+     * independently authenticated server state, not the received envelope.
+     */
+    fun inspectV2(
+        envelope: ConsentBoundEnvelope?,
+        trustedKey: PublicKey?,
+        expected: Expected?,
+        nowEpochSecond: Long,
+        veto: ConsentBoundVeto?
+    ): Evidence {
+        if (envelope == null || trustedKey == null || expected == null || veto == null) {
+            return Evidence("BLOCKED_MISSING_VERIFICATION_CONTEXT")
+        }
+        val scope = envelope.scope
+        val identity = scope.mapping.identity
+        val bytes = canonicalBytes(scope)
+        try {
+            val raw = trustedKey.encoded?.let(::rawPublicKey)
+                ?: return Evidence("BLOCKED_UNTRUSTED_KEY_OR_SIGNATURE")
+            val verifier = Ed25519Signer()
+            verifier.init(false, Ed25519PublicKeyParameters(raw, 0))
+            verifier.update(bytes, 0, bytes.size)
+            if (!verifier.verifySignature(Base64.getUrlDecoder().decode(envelope.signatureBase64Url))) {
+                return Evidence("BLOCKED_BAD_SIGNATURE")
+            }
+        } catch (_: Exception) {
+            return Evidence("BLOCKED_UNTRUSTED_KEY_OR_SIGNATURE")
+        }
+        if (sha256(bytes) != expected.canonicalSha256 ||
+            scope.mapping.intendedActorId != expected.intendedActorId ||
+            identity.signingKeyId != expected.signingKeyId) {
+            return Evidence("BLOCKED_CONTEXT_OR_EVIDENCE_DRIFT")
+        }
+        if (nowEpochSecond < identity.notBefore || nowEpochSecond >= identity.expiresAt ||
+            nowEpochSecond < scope.consent.verifiedAt || nowEpochSecond >= scope.consent.expiresAt) {
+            return Evidence("BLOCKED_NOT_YET_VALID_OR_EXPIRED")
+        }
+        try {
+            if (veto.isBlocked(identity.grantId, identity.signingKeyId, scope.consent.verificationEvidenceSha256)) {
+                return Evidence("BLOCKED_REVOKED_WITHDRAWN_OR_DENIED")
+            }
+        } catch (_: Exception) {
+            return Evidence("BLOCKED_VETO_UNAVAILABLE")
+        }
+        return Evidence("VERIFIED_CONSENT_BOUND_V2_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT")
+    }
+
     fun canonicalBytes(scope: Scope): ByteArray {
         val identity = scope.identity
         val legacy = ByteArrayOutputStream()

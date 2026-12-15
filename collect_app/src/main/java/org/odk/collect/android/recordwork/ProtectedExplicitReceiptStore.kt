@@ -311,7 +311,8 @@ internal class ProtectedExplicitReceiptStore(
      * Read-only rehearsal of recovering the latest encrypted working copy and
      * matching an independently expected XML-only protected wire commitment.
      * The supplied attempt identifier is not proof of server reservation.
-     * No XML, answers, hashes or upload permission are returned.
+     * Only an opaque ciphertext revision is returned with evidence state;
+     * no XML, answers, answer/wire commitments or upload permission.
      */
     fun rehearseWorkingSubmission(
         binding: QuarantinedWorkDraft,

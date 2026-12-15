@@ -4,6 +4,8 @@ import org.javarosa.core.model.Constants
 import org.javarosa.core.model.FormDef
 import org.javarosa.core.model.data.StringData
 import org.javarosa.core.model.instance.InstanceInitializationFactory
+import org.javarosa.core.model.instance.TreeElement
+import java.util.UUID
 import org.javarosa.form.api.FormEntryController
 import org.javarosa.form.api.FormEntryModel
 import org.javarosa.xform.parse.XFormParser
@@ -26,7 +28,8 @@ internal object ExplicitMappingNativeScalarProbe {
     internal fun prepareDisposable(
         targetXForm: String,
         scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
-        values: Map<String, String>
+        values: Map<String, String>,
+        binding: QuarantinedWorkDraft? = null
     ): FormDef? = try {
         val mapping = scope.mapping
         require(targetXForm.length in 1..8_388_608)
@@ -42,6 +45,7 @@ internal object ExplicitMappingNativeScalarProbe {
             }
         }
         form.initialize(true, InstanceInitializationFactory())
+        if (binding != null) prepareAmendmentMetadata(form.mainInstance.root, scope, binding)
         val model = FormEntryModel(form)
         val controller = FormEntryController(model)
         val applied = mutableSetOf<String>()
@@ -88,9 +92,59 @@ internal object ExplicitMappingNativeScalarProbe {
             }
             require(node.value?.value == expectedValue)
         }
+        if (binding != null) verifyAmendmentMetadata(form.mainInstance.root, binding)
         form
     } catch (_: Exception) {
         null
+    }
+
+    // Only a disposable model receives these protocol-owned identifiers.
+    // Explicit mapping rules cannot target metadata. No editor is admitted.
+    private fun prepareAmendmentMetadata(
+        root: TreeElement,
+        scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
+        binding: QuarantinedWorkDraft
+    ) {
+        val identity = scope.mapping.identity
+        require(binding.workType == RecordWorkType.AMENDMENT &&
+            binding.requiresDeprecatedId && binding.visitKey == null &&
+            binding.workId == identity.workId &&
+            binding.sourceSubmissionId == identity.sourceSubmissionId &&
+            binding.sourceInstanceId == identity.sourceInstanceId &&
+            binding.targetFormVersionId == identity.targetFormVersionId &&
+            binding.sourceXmlSha256 == identity.sourceXmlSha256 &&
+            binding.sourceXFormSha256 == identity.sourceXFormSha256 &&
+            binding.targetXFormSha256 == identity.targetXFormSha256 &&
+            binding.reservedInstanceId != binding.sourceInstanceId)
+        for (id in listOf(binding.reservedInstanceId, binding.sourceInstanceId)) {
+            require(id.startsWith("uuid:") &&
+                UUID.fromString(id.removePrefix("uuid:")).toString() == id.removePrefix("uuid:"))
+        }
+        require(root.getChildMultiplicity("meta") == 1)
+        val meta = requireNotNull(root.getChild("meta", 0))
+        val names = (0 until meta.numChildren).map { meta.getChildAt(it).name }
+        require(names.size == names.toSet().size &&
+            "instanceID" in names && names.all { it == "instanceID" || it == "deprecatedID" })
+        val instance = requireNotNull(meta.getChild("instanceID", 0))
+        require(instance.isLeaf && instance.dataType == Constants.DATATYPE_TEXT && instance.value == null)
+        val deprecated = meta.getChild("deprecatedID", 0) ?: TreeElement("deprecatedID", 0).apply {
+            dataType = Constants.DATATYPE_TEXT
+            meta.addChild(this)
+        }
+        require(deprecated.isLeaf && deprecated.dataType == Constants.DATATYPE_TEXT && deprecated.value == null)
+        instance.setValue(StringData(binding.reservedInstanceId))
+        deprecated.setValue(StringData(binding.sourceInstanceId))
+        verifyAmendmentMetadata(root, binding)
+    }
+
+    private fun verifyAmendmentMetadata(root: TreeElement, binding: QuarantinedWorkDraft) {
+        require(root.getChildMultiplicity("meta") == 1)
+        val meta = requireNotNull(root.getChild("meta", 0))
+        require(meta.numChildren == 2 &&
+            meta.getChildMultiplicity("instanceID") == 1 &&
+            meta.getChildMultiplicity("deprecatedID") == 1 &&
+            meta.getChild("instanceID", 0)?.value?.value == binding.reservedInstanceId &&
+            meta.getChild("deprecatedID", 0)?.value?.value == binding.sourceInstanceId)
     }
 
     private fun validLexical(value: String, type: ExplicitScalarType): Boolean = when (type) {

@@ -123,7 +123,7 @@ internal class ProtectedExplicitReceiptStore(
             expected, trustedKey, nowEpochSecond, veto)
         require(ExplicitMappingRestrictedDeliveryVerifier.inspect(envelope, receipt, snapshot,
             targetXForm, expectedReceipt, expectedCommitment, trustedKey, expected,
-            nowEpochSecond, veto).state == VERIFIED_DELIVERY)
+            nowEpochSecond, veto, binding).state == VERIFIED_DELIVERY)
         return synchronized(ProtectedDraftComponentLock.monitor) {
             ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
             val file = checkpointFile(binding, envelope, receipt)
@@ -193,7 +193,7 @@ internal class ProtectedExplicitReceiptStore(
         // No network-capable veto callback runs while the component lock is held.
         require(ExplicitMappingRestrictedDeliveryVerifier.inspect(envelope, receipt, snapshot,
             targetXForm, expectedReceipt, expectedCommitment, trustedKey, expected,
-            nowEpochSecond, veto).state == VERIFIED_DELIVERY)
+            nowEpochSecond, veto, binding).state == VERIFIED_DELIVERY)
         synchronized(ProtectedDraftComponentLock.monitor) {
             ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
             checkpointFile(binding, envelope, receipt)

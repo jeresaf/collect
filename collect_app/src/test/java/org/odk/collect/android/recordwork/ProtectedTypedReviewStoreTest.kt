@@ -153,8 +153,9 @@ class ProtectedTypedReviewStoreTest {
         val xml = """
             <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms">
               <h:head><h:title>Checkpoint fixture</h:title><model>
-                <instance><data id="household" version="2"><age/></data></instance>
+                <instance><data id="household" version="2"><age/><meta><instanceID/></meta></data></instance>
                 <bind nodeset="/data/age" type="int"/>
+                <bind nodeset="/data/meta/instanceID" type="string"/>
               </model></h:head>
               <h:body><input ref="/data/age"><label>Age</label></input></h:body>
             </h:html>
@@ -207,6 +208,15 @@ class ProtectedTypedReviewStoreTest {
         rejects { recover(b.copy(actorContextSha256 = "b".repeat(64))) }
         rejects { recover(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
         val answers = mapOf(path to "42")
+        val native = requireNotNull(ExplicitMappingNativeScalarProbe.prepareDisposable(xml, scope, answers, b))
+        val meta = requireNotNull(native.mainInstance.root.getChild("meta", 0))
+        assertEquals(b.reservedInstanceId, meta.getChild("instanceID", 0)?.value?.value)
+        assertEquals(b.sourceInstanceId, meta.getChild("deprecatedID", 0)?.value?.value)
+        assertEquals(42, native.mainInstance.root.getChild("age", 0)?.value?.value)
+        org.junit.Assert.assertNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
+            xml, scope, answers, b.copy(reservedInstanceId = b.sourceInstanceId)))
+        org.junit.Assert.assertNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
+            xml, scope, answers, b.copy(targetFormVersionId = id(13))))
         val commitment = ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, answers)
         fun saveCheckpoint(values: Map<String, String> = answers, digest: String = commitment) =
             provenance().checkpoint(b, id(2), envelope, receipt, receipt, expected, keys.public,

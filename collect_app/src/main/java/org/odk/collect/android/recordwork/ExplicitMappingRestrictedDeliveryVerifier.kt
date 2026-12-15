@@ -66,14 +66,15 @@ internal object ExplicitMappingRestrictedDeliveryVerifier {
         trustedKey: PublicKey?,
         expectedScope: ExplicitMappingAuthorizationVerifier.Expected?,
         nowEpochSecond: Long,
-        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        binding: QuarantinedWorkDraft? = null
     ): Evidence = try {
         val snapshot = answers.toMap()
         if (receipt != expectedReceipt || !expectedCommitment.matches(Regex("[0-9a-f]{64}")) ||
             verifier.inspectV2(envelope, trustedKey, expectedScope, nowEpochSecond, veto).state !=
             "VERIFIED_CONSENT_BOUND_V2_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT" ||
             commitment(envelope, receipt, snapshot) != expectedCommitment ||
-            !ExplicitMappingNativeScalarProbe.accepts(targetXForm, envelope.scope, snapshot) ||
+            ExplicitMappingNativeScalarProbe.prepareDisposable(targetXForm, envelope.scope, snapshot, binding) == null ||
             // Native validation may be slow. Recheck the independent veto before
             // returning evidence; this is still not an operational authorization.
             verifier.inspectV2(envelope, trustedKey, expectedScope, nowEpochSecond, veto).state !=

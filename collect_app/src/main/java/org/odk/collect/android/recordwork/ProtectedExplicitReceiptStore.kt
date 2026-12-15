@@ -1,5 +1,7 @@
 package org.odk.collect.android.recordwork
 
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -10,7 +12,8 @@ import java.security.PublicKey
 
 /**
  * Immutable, encrypted receipt provenance rehearsal in the existing no-backup
- * vault. No historical values, instance XML, editor admission or upload rights.
+ * vault. Receipt records contain no values. Separate quarantined checkpoints
+ * contain only encrypted, verified mapped scalars; no instance XML, editor or upload rights.
  * Callers must obtain the expected receipt, scope, project and key from
  * independently authenticated server state. This is not a delivery ledger.
  * The shared monitor is process-local; no network calls occur while held.
@@ -96,6 +99,181 @@ internal class ProtectedExplicitReceiptStore(
         }
     }
 
+    /**
+     * First-save-only checkpoint for independently verified delivery evidence.
+     * No live caller or editor is connected. Values never leave this store on
+     * recovery; the disposable native model is reconstructed and discarded.
+     */
+    fun checkpoint(
+        binding: QuarantinedWorkDraft,
+        serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?,
+        nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String,
+        answers: Map<String, String>,
+        expectedCommitment: String
+    ): Evidence {
+        val snapshot = answers.toMap()
+        verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto)
+        require(ExplicitMappingRestrictedDeliveryVerifier.inspect(envelope, receipt, snapshot,
+            targetXForm, expectedReceipt, expectedCommitment, trustedKey, expected,
+            nowEpochSecond, veto).state == VERIFIED_DELIVERY)
+        return synchronized(ProtectedDraftComponentLock.monitor) {
+            ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
+            val file = checkpointFile(binding, envelope, receipt)
+            val clear = packAnswers(envelope, snapshot)
+            val associated = checkpointAad(binding, envelope, receipt, expectedCommitment)
+            try {
+                if (file.exists()) {
+                    val prior = openCheckpoint(file, associated)
+                    try {
+                        require(MessageDigest.isEqual(prior, clear)) { "Checkpoint cannot be replaced" }
+                    } finally {
+                        prior.fill(0)
+                    }
+                } else {
+                    val encrypted = cipher.seal(clear, associated)
+                    require(encrypted.size in 30..MAX_CHECKPOINT)
+                    val pending = File.createTempFile(".explicit-values-", ".pending", file.parentFile)
+                    try {
+                        FileOutputStream(pending).use {
+                            it.write(encrypted)
+                            it.fd.sync()
+                        }
+                        require(!file.exists() && pending.renameTo(file)) { "Checkpoint commit failed" }
+                    } finally {
+                        pending.delete()
+                    }
+                    val stored = openCheckpoint(file, associated)
+                    try {
+                        require(MessageDigest.isEqual(stored, clear))
+                    } finally {
+                        stored.fill(0)
+                    }
+                }
+                Evidence("QUARANTINED_EXPLICIT_VALUES_NO_AUTHORITY")
+            } finally {
+                clear.fill(0)
+            }
+        }
+    }
+
+    fun recoverCheckpoint(
+        binding: QuarantinedWorkDraft,
+        serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?,
+        nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String,
+        expectedCommitment: String
+    ): Evidence? {
+        verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto)
+        val snapshot = synchronized(ProtectedDraftComponentLock.monitor) {
+            ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
+            val file = checkpointFile(binding, envelope, receipt)
+            if (!file.exists()) return null
+            val clear = openCheckpoint(file, checkpointAad(binding, envelope, receipt, expectedCommitment))
+            try {
+                unpackAnswers(envelope, clear)
+            } finally {
+                clear.fill(0)
+            }
+        }
+        // No network-capable veto callback runs while the component lock is held.
+        require(ExplicitMappingRestrictedDeliveryVerifier.inspect(envelope, receipt, snapshot,
+            targetXForm, expectedReceipt, expectedCommitment, trustedKey, expected,
+            nowEpochSecond, veto).state == VERIFIED_DELIVERY)
+        synchronized(ProtectedDraftComponentLock.monitor) {
+            ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
+            checkpointFile(binding, envelope, receipt)
+        }
+        return Evidence("RECOVERED_EXPLICIT_VALUES_NO_AUTHORITY")
+    }
+
+    private fun checkpointFile(
+        binding: QuarantinedWorkDraft,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt
+    ): File {
+        val record = fileOf(binding)
+        val clear = material(envelope, receipt)
+        try {
+            require(record.exists() && matches(record, binding, clear)) { "Receipt provenance required" }
+        } finally {
+            clear.fill(0)
+        }
+        return File(record.parentFile, "explicit-v2-values.aesgcm").also {
+            require(!Files.isSymbolicLink(it.toPath()))
+        }
+    }
+
+    private fun checkpointAad(
+        binding: QuarantinedWorkDraft,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        commitment: String
+    ): ByteArray {
+        require(commitment.matches(Regex("[0-9a-f]{64}")))
+        val receiptMaterial = material(envelope, receipt)
+        return try {
+            frame(listOf("DC_EXPLICIT_VALUES_CHECKPOINT_V1",
+                ExplicitMappingAuthorizationVerifier.sha256(aad(binding)),
+                ExplicitMappingAuthorizationVerifier.sha256(receiptMaterial), commitment))
+        } finally {
+            receiptMaterial.fill(0)
+        }
+    }
+
+    private fun packAnswers(
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        answers: Map<String, String>
+    ): ByteArray = frame(envelope.scope.mapping.manifest.rules.flatMap {
+        listOf(it.targetPath, answers.getValue(it.targetPath))
+    }).also { require(it.size in 1..(MAX_CHECKPOINT - 30)) }
+
+    private fun unpackAnswers(
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        clear: ByteArray
+    ): Map<String, String> {
+        require(clear.size in 1..(MAX_CHECKPOINT - 30))
+        val input = DataInputStream(ByteArrayInputStream(clear))
+        fun read(max: Int): String {
+            val size = input.readInt()
+            require(size in 1..max && size <= input.available())
+            val bytes = ByteArray(size)
+            return try {
+                input.readFully(bytes)
+                Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            } finally {
+                bytes.fill(0)
+            }
+        }
+        val result = linkedMapOf<String, String>()
+        for (rule in envelope.scope.mapping.manifest.rules) {
+            require(read(1024) == rule.targetPath)
+            result[rule.targetPath] = read(65536)
+        }
+        require(input.available() == 0)
+        return result
+    }
+
+    private fun openCheckpoint(file: File, associated: ByteArray): ByteArray {
+        require(file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+            file.length() in 30..MAX_CHECKPOINT.toLong())
+        return cipher.open(file.readBytes(), associated)
+    }
+
     private fun verify(
         b: QuarantinedWorkDraft,
         project: String,
@@ -178,5 +356,7 @@ internal class ProtectedExplicitReceiptStore(
 
     companion object {
         private const val MAX_CIPHER = 2048
+        private const val MAX_CHECKPOINT = 2_100_000
+        private const val VERIFIED_DELIVERY = "VERIFIED_RESTRICTED_DELIVERY_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT"
     }
 }

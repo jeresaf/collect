@@ -28,7 +28,7 @@ class ProtectedTypedReviewStoreTest {
         val findings: List<TypedMappingFinding>
     )
 
-    private fun fixture(): Fixture {
+    private fun fixture(newHash: String = this.newHash): Fixture {
         val plan = HistoricalMappingPlan(
             workId = work, sourceSubmissionId = source, targetFormVersionId = target,
             workType = RecordWorkType.AMENDMENT, sourceXFormSha256 = oldHash,
@@ -149,7 +149,18 @@ class ProtectedTypedReviewStoreTest {
     }
 
     @Test fun explicitReceiptProvenanceIsImmutableEncryptedAndRestartScoped() {
-        val b = fixture().binding
+        org.javarosa.model.xform.XFormsModule().registerModule()
+        val xml = """
+            <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms">
+              <h:head><h:title>Checkpoint fixture</h:title><model>
+                <instance><data id="household" version="2"><age/></data></instance>
+                <bind nodeset="/data/age" type="int"/>
+              </model></h:head>
+              <h:body><input ref="/data/age"><label>Age</label></input></h:body>
+            </h:html>
+        """.trimIndent()
+        val newHash = ExplicitMappingAuthorizationVerifier.sha256(xml.toByteArray(Charsets.UTF_8))
+        val b = fixture(newHash).binding
         fun id(n: Long) = java.util.UUID(0, n).toString()
         val verifier = ExplicitMappingAuthorizationVerifier
         val identity = ExplicitMappingAuthorizationVerifier.Identity(
@@ -195,6 +206,38 @@ class ProtectedTypedReviewStoreTest {
         rejects { record(receipt.copy(requestId = id(13))) }
         rejects { recover(b.copy(actorContextSha256 = "b".repeat(64))) }
         rejects { recover(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
+        val answers = mapOf(path to "42")
+        val commitment = ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, answers)
+        fun saveCheckpoint(values: Map<String, String> = answers, digest: String = commitment) =
+            provenance().checkpoint(b, id(2), envelope, receipt, receipt, expected, keys.public,
+                1790000002, allow, xml, values, digest)
+        fun recoverCheckpoint(digest: String = commitment,
+                              veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
+            provenance().recoverCheckpoint(b, id(2), envelope, receipt, receipt, expected, keys.public,
+                1790000002, veto, xml, digest)
+        org.junit.Assert.assertNull(recoverCheckpoint())
+        val incomplete = File(file.parentFile, ".explicit-values-crash.pending")
+        incomplete.writeText("interrupted")
+        org.junit.Assert.assertNull(recoverCheckpoint())
+        val checkpoint = saveCheckpoint()
+        assertEquals("QUARANTINED_EXPLICIT_VALUES_NO_AUTHORITY", checkpoint.state)
+        assertFalse(checkpoint.canOpenEditor)
+        assertFalse(checkpoint.canUpload)
+        assertEquals(checkpoint, saveCheckpoint())
+        assertEquals("RECOVERED_EXPLICIT_VALUES_NO_AUTHORITY", recoverCheckpoint()?.state)
+        rejects { saveCheckpoint(mapOf(path to "43")) }
+        rejects { saveCheckpoint(mapOf(path to "43"),
+            ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, mapOf(path to "43"))) }
+        rejects { recoverCheckpoint("0".repeat(64)) }
+        rejects { recoverCheckpoint(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
+        val checkpointFile = File(file.parentFile, "explicit-v2-values.aesgcm")
+        assertTrue(checkpointFile.isFile)
+        assertFalse(File(file.parentFile, "private-answers.aesgcm").exists())
+        val tampered = checkpointFile.readBytes()
+        tampered[tampered.lastIndex] = (tampered.last().toInt() xor 1).toByte()
+        checkpointFile.writeBytes(tampered)
+        rejects { recoverCheckpoint() }
+        rejects { saveCheckpoint() }
         val bytes = file.readBytes()
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         file.writeBytes(bytes)

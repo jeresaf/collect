@@ -335,30 +335,7 @@ internal class ProtectedExplicitReceiptStore(
         requireNotNull(recoverCheckpoint(binding, serverProjectId, envelope, receipt,
             expectedReceipt, expected, trustedKey, nowEpochSecond, veto,
             targetXForm, expectedCommitment, true))
-        val baselineAad = checkpointAad(binding, envelope, receipt, expectedCommitment)
-        val associated = frame(listOf("DC_EXPLICIT_WORKING_COPY_V1",
-            ExplicitMappingAuthorizationVerifier.sha256(baselineAad)))
-        fun readCurrent(): Pair<String, Map<String, String>> {
-            ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
-            val baseline = checkpointFile(binding, envelope, receipt)
-            val original = openCheckpoint(baseline, baselineAad)
-            try {
-                require(ExplicitMappingRestrictedDeliveryVerifier.commitment(
-                    envelope, receipt, unpackAnswers(envelope, original)) == expectedCommitment)
-                val working = File(baseline.parentFile, "explicit-v2-working.aesgcm")
-                require(!Files.isSymbolicLink(working.toPath()))
-                // Never silently fall back to historical values when the
-                // caller expects a saved working copy.
-                val snapshot = openWorking(working, associated)
-                try {
-                    return snapshot.revision to unpackAnswers(envelope, snapshot.clear)
-                } finally {
-                    snapshot.clear.fill(0)
-                }
-            } finally {
-                original.fill(0)
-            }
-        }
+        fun readCurrent() = readWorkingSnapshot(binding, envelope, receipt, expectedCommitment)
         val snapshot = synchronized(ProtectedDraftComponentLock.monitor) { readCurrent() }
         require(snapshot.first == expectedRevision) { "Working revision changed; reopen before submission" }
         val local = requireNotNull(ExplicitMappingNativeSerializationProbe.inspect(
@@ -375,6 +352,66 @@ internal class ProtectedExplicitReceiptStore(
             require(readCurrent() == snapshot) { "Working copy changed during serialization" }
         }
         return Evidence("RECOVERED_EXPLICIT_WORKING_WIRE_NO_AUTHORITY", snapshot.first)
+    }
+
+    /**
+     * Recover the authenticated local revision after process restart.
+     * No answers or editor authority leave the store.
+     */
+    fun rehearseWorkingRecovery(
+        binding: QuarantinedWorkDraft,
+        serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?,
+        nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String,
+        expectedCommitment: String
+    ): Evidence {
+        requireNotNull(recoverCheckpoint(binding, serverProjectId, envelope, receipt,
+            expectedReceipt, expected, trustedKey, nowEpochSecond, veto,
+            targetXForm, expectedCommitment, true))
+        fun readCurrent() = readWorkingSnapshot(binding, envelope, receipt, expectedCommitment)
+        val snapshot = synchronized(ProtectedDraftComponentLock.monitor) { readCurrent() }
+        require(ExplicitMappingNativeSerializationProbe.accepts(targetXForm, envelope.scope, snapshot.second, binding))
+        verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto)
+        synchronized(ProtectedDraftComponentLock.monitor) {
+            require(readCurrent() == snapshot) { "Working copy changed during recovery" }
+        }
+        return Evidence("RECOVERED_EXPLICIT_WORKING_REVISION_NO_AUTHORITY", snapshot.first)
+    }
+
+    // Called under the shared process-local monitor.
+    private fun readWorkingSnapshot(
+        binding: QuarantinedWorkDraft,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedCommitment: String
+    ): Pair<String, Map<String, String>> {
+        val baselineAad = checkpointAad(binding, envelope, receipt, expectedCommitment)
+        val associated = frame(listOf("DC_EXPLICIT_WORKING_COPY_V1",
+            ExplicitMappingAuthorizationVerifier.sha256(baselineAad)))
+        ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
+        val baseline = checkpointFile(binding, envelope, receipt)
+        val original = openCheckpoint(baseline, baselineAad)
+        try {
+            require(ExplicitMappingRestrictedDeliveryVerifier.commitment(
+                envelope, receipt, unpackAnswers(envelope, original)) == expectedCommitment)
+            val working = File(baseline.parentFile, "explicit-v2-working.aesgcm")
+            // Never silently fall back to the original answers.
+            val snapshot = openWorking(working, associated)
+            try {
+                return snapshot.revision to unpackAnswers(envelope, snapshot.clear)
+            } finally {
+                snapshot.clear.fill(0)
+            }
+        } finally {
+            original.fill(0)
+        }
     }
 
     private fun checkpointFile(

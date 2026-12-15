@@ -103,17 +103,17 @@ class ExplicitMappingNativeScalarProbeTest {
         val first = requireNotNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
             xml, scope, mapOf("/data/renamed" to " first answer ")))
         val root = first.mainInstance.root
-        assertEquals(" first answer ", root.getChild("renamed", 0).value.value)
-        assertEquals("target default", root.getChild("defaulted", 0).value.value)
-        org.junit.Assert.assertNull(root.getChild("unmapped", 0).value)
+        assertEquals(" first answer ", requireNotNull(root.getChild("renamed", 0)).value?.value)
+        assertEquals("target default", requireNotNull(root.getChild("defaulted", 0)).value?.value)
+        org.junit.Assert.assertNull(requireNotNull(root.getChild("unmapped", 0)).value)
         org.junit.Assert.assertNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
             xml, scope, mapOf("/data/renamed" to "")))
         val second = requireNotNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
             xml, scope, mapOf("/data/renamed" to "second answer")))
         org.junit.Assert.assertNotSame(first, second)
-        assertEquals(" first answer ", root.getChild("renamed", 0).value.value)
-        assertEquals("second answer", second.mainInstance.root.getChild("renamed", 0).value.value)
-        assertEquals("target default", second.mainInstance.root.getChild("defaulted", 0).value.value)
+        assertEquals(" first answer ", requireNotNull(root.getChild("renamed", 0)).value?.value)
+        assertEquals("second answer", requireNotNull(second.mainInstance.root.getChild("renamed", 0)).value?.value)
+        assertEquals("target default", requireNotNull(second.mainInstance.root.getChild("defaulted", 0)).value?.value)
     }
 
     @Test fun rejectsTypeMismatchAndInvalidInteger() {

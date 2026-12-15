@@ -94,6 +94,28 @@ class ExplicitMappingNativeScalarProbeTest {
         assertEquals(2, checks)
     }
 
+    @Test fun disposableImportPreservesTargetDefaultsAndDoesNotReusePartialState() {
+        XFormsModule().registerModule()
+        val xml = form()
+            .replace("<renamed/>", "<renamed/><defaulted>target default</defaulted><unmapped/>")
+            .replace("</model>", "<bind nodeset=\"/data/defaulted\" type=\"string\"/><bind nodeset=\"/data/unmapped\" type=\"string\"/></model>")
+        val scope = scope(xml, ExplicitScalarType.TEXT)
+        val first = requireNotNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
+            xml, scope, mapOf("/data/renamed" to " first answer ")))
+        val root = first.mainInstance.root
+        assertEquals(" first answer ", root.getChild("renamed", 0).value.value)
+        assertEquals("target default", root.getChild("defaulted", 0).value.value)
+        org.junit.Assert.assertNull(root.getChild("unmapped", 0).value)
+        org.junit.Assert.assertNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
+            xml, scope, mapOf("/data/renamed" to "")))
+        val second = requireNotNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
+            xml, scope, mapOf("/data/renamed" to "second answer")))
+        org.junit.Assert.assertNotSame(first, second)
+        assertEquals(" first answer ", root.getChild("renamed", 0).value.value)
+        assertEquals("second answer", second.mainInstance.root.getChild("renamed", 0).value.value)
+        assertEquals("target default", second.mainInstance.root.getChild("defaulted", 0).value.value)
+    }
+
     @Test fun rejectsTypeMismatchAndInvalidInteger() {
         XFormsModule().registerModule()
         val xml = form("int")

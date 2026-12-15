@@ -1,6 +1,7 @@
 package org.odk.collect.android.recordwork
 
 import org.javarosa.core.model.Constants
+import org.javarosa.core.model.FormDef
 import org.javarosa.core.model.data.StringData
 import org.javarosa.core.model.instance.InstanceInitializationFactory
 import org.javarosa.form.api.FormEntryController
@@ -19,7 +20,14 @@ internal object ExplicitMappingNativeScalarProbe {
         targetXForm: String,
         scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
         values: Map<String, String>
-    ): Boolean = try {
+    ): Boolean = prepareDisposable(targetXForm, scope, values) != null
+
+    /** New in-memory form only. A null result discards the entire partial import. */
+    internal fun prepareDisposable(
+        targetXForm: String,
+        scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
+        values: Map<String, String>
+    ): FormDef? = try {
         val mapping = scope.mapping
         require(targetXForm.length in 1..8_388_608)
         require(ExplicitMappingAuthorizationVerifier.sha256(targetXForm.toByteArray(Charsets.UTF_8)) ==
@@ -37,6 +45,7 @@ internal object ExplicitMappingNativeScalarProbe {
         val model = FormEntryModel(form)
         val controller = FormEntryController(model)
         val applied = mutableSetOf<String>()
+        val accepted = mutableMapOf<String, Any>()
         var ended = false
         for (step in 0 until 10_000) {
             val event = controller.stepToNextEvent()
@@ -64,11 +73,24 @@ internal object ExplicitMappingNativeScalarProbe {
                 XFormAnswerDataParser.getAnswerData(value, prompt.dataType, prompt.question)
             }
             require(answer != null)
+            // Retain a cloned native value for a final check after all mapped writes.
+            accepted[ref] = requireNotNull(answer.clone().value)
             require(controller.answerQuestion(prompt.index, answer, true) == FormEntryController.ANSWER_OK)
         }
-        ended && applied == rules.keys
+        require(ended && applied == rules.keys)
+        for ((path, expectedValue) in accepted) {
+            val segments = path.removePrefix("/").split("/")
+            var node = form.mainInstance.root
+            require(node.name == segments.first())
+            for (segment in segments.drop(1)) {
+                require(node.getChildMultiplicity(segment) == 1)
+                node = requireNotNull(node.getChild(segment, 0))
+            }
+            require(node.value?.value == expectedValue)
+        }
+        form
     } catch (_: Exception) {
-        false
+        null
     }
 
     private fun validLexical(value: String, type: ExplicitScalarType): Boolean = when (type) {

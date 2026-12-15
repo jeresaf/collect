@@ -148,6 +148,60 @@ class ProtectedTypedReviewStoreTest {
         rejects { saved.copy(canUpload = true) }
     }
 
+    @Test fun explicitReceiptProvenanceIsImmutableEncryptedAndRestartScoped() {
+        val b = fixture().binding
+        fun id(n: Long) = java.util.UUID(0, n).toString()
+        val verifier = ExplicitMappingAuthorizationVerifier
+        val identity = ExplicitMappingAuthorizationVerifier.Identity(
+            id(1), id(2), work, id(4), source, target, id(7), id(8), instance,
+            sourceHash, oldHash, newHash, "d".repeat(64), "synthetic-key",
+            1790000000, 1790000001, 1790000060)
+        val manifest = ExplicitMappingManifest(work, source, target, oldHash, newHash,
+            listOf(ExplicitFieldRule(path, path, ExplicitScalarType.INTEGER)))
+        val mapping = ExplicitMappingAuthorizationVerifier.Scope(identity, manifest, id(9),
+            "e".repeat(64), "f".repeat(64), 1790000120)
+        val scope = ExplicitMappingAuthorizationVerifier.ConsentBoundScope(mapping,
+            ExplicitMappingAuthorizationVerifier.ConsentBinding("8".repeat(64), "7".repeat(64),
+                "synthetic-verifier", 1789999990, 1790000090))
+        val canonical = verifier.canonicalBytes(scope)
+        val keys = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val signer = java.security.Signature.getInstance("Ed25519")
+        signer.initSign(keys.private)
+        signer.update(canonical)
+        val envelope = ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope(scope,
+            java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign()))
+        val expected = ExplicitMappingAuthorizationVerifier.Expected(verifier.sha256(canonical), id(9), "synthetic-key")
+        val receipt = ExplicitMappingRestrictedDeliveryVerifier.Receipt(id(11), id(1), id(4), id(12))
+        val allow = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> false }
+        fun provenance() = ProtectedExplicitReceiptStore(disk.root, cipher)
+        fun record(r: ExplicitMappingRestrictedDeliveryVerifier.Receipt = receipt) =
+            provenance().record(b, id(2), envelope, r, r, expected, keys.public, 1790000002, allow)
+        fun recover(binding: QuarantinedWorkDraft = b,
+                    veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
+            provenance().recover(binding, id(2), envelope, receipt, receipt, expected, keys.public, 1790000002, veto)
+        val file = File(disk.root, "recordwork-drafts/$project/$work/explicit-v2-receipt.aesgcm")
+        org.junit.Assert.assertNull(recover())
+        val partial = File(file.parentFile, ".explicit-receipt-crash.pending")
+        partial.writeText("interrupted")
+        org.junit.Assert.assertNull(recover())
+        val proof = record()
+        assertFalse(proof.canOpenEditor)
+        assertFalse(proof.canTransfer)
+        assertFalse(proof.canFinalize)
+        assertFalse(proof.canUpload)
+        assertEquals(proof, record())
+        assertEquals("RECOVERED_EXPLICIT_V2_RECEIPT_NO_AUTHORITY", recover()?.state)
+        assertFalse(file.readBytes().toString(Charsets.ISO_8859_1).contains(receipt.receiptId))
+        rejects { record(receipt.copy(requestId = id(13))) }
+        rejects { recover(b.copy(actorContextSha256 = "b".repeat(64))) }
+        rejects { recover(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
+        val bytes = file.readBytes()
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        file.writeBytes(bytes)
+        rejects { recover() }
+        rejects { record() }
+    }
+
     private fun rejects(block: () -> Unit) {
         var rejected = false
         try { block() } catch (_: Exception) { rejected = true }

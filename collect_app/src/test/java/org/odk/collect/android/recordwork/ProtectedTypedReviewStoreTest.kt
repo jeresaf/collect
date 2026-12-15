@@ -277,6 +277,14 @@ class ProtectedTypedReviewStoreTest {
         rejects { workingSave(firstRevision, edited, answers) }
         val currentRevision = requireNotNull(workingSave(thirdRevision, edited, secondEdit).workingRevision)
         assertFalse(secondRevision == currentRevision)
+        fun recoverRevision(veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
+            provenance().rehearseWorkingRecovery(b, id(2), envelope, receipt, receipt, expected,
+                keys.public, 1790000002, veto, xml, commitment)
+        val recoveredRevision = recoverRevision()
+        assertEquals(currentRevision, recoveredRevision.workingRevision)
+        assertFalse(recoveredRevision.canOpenEditor)
+        assertFalse(recoveredRevision.canUpload)
+        rejects { recoverRevision(ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
         // Reconstruct the independently expected wire digest for this synthetic
         // native model. The working-copy path must use the latest saved values.
         val attemptId = id(21)
@@ -308,12 +316,14 @@ class ProtectedTypedReviewStoreTest {
         assertTrue(area.mkdirs())
         val attempt = File(area, "protected-attempt-request.aesgcm")
         assertTrue(attempt.createNewFile())
+        rejects { recoverRevision() }
         rejects { workingSave(currentRevision, secondEdit, answers) }
         rejects { recoverWire() }
         assertTrue(attempt.delete())
         val changedWorking = workingFile.readBytes()
         changedWorking[changedWorking.lastIndex] = (changedWorking.last().toInt() xor 1).toByte()
         workingFile.writeBytes(changedWorking)
+        rejects { recoverRevision() }
         rejects { recoverWire() }
         rejects { workingSave(currentRevision, secondEdit, answers) }
         assertTrue(originalCiphertext.contentEquals(checkpointFile.readBytes()))

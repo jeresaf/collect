@@ -216,6 +216,92 @@ internal class ProtectedExplicitReceiptStore(
             else "RECOVERED_EXPLICIT_VALUES_NO_AUTHORITY")
     }
 
+    /**
+     * Synthetic working-copy save/recovery rehearsal. The imported checkpoint
+     * is immutable; only a separate encrypted working copy can change.
+     * Exact expected previous values provide process-local compare-and-save.
+     * No UI, transport or production caller is wired to this method.
+     */
+    fun rehearseWorkingSave(
+        binding: QuarantinedWorkDraft,
+        serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?,
+        nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String,
+        expectedCommitment: String,
+        expectedPrevious: Map<String, String>,
+        proposed: Map<String, String>
+    ): Evidence {
+        val previous = expectedPrevious.toMap()
+        val next = proposed.toMap()
+        val paths = envelope.scope.mapping.manifest.rules.map { it.targetPath }.toSet()
+        require(previous.keys == paths && next.keys == paths)
+        requireNotNull(recoverCheckpoint(binding, serverProjectId, envelope, receipt,
+            expectedReceipt, expected, trustedKey, nowEpochSecond, veto,
+            targetXForm, expectedCommitment, true))
+        // Validate a fresh native instance of the edited values, never mutate
+        // the imported baseline or the existing protected re-entry draft.
+        require(ExplicitMappingNativeSerializationProbe.accepts(targetXForm, envelope.scope, next, binding))
+        verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto)
+        return synchronized(ProtectedDraftComponentLock.monitor) {
+            ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
+            val baseline = checkpointFile(binding, envelope, receipt)
+            val baselineAad = checkpointAad(binding, envelope, receipt, expectedCommitment)
+            val imported = openCheckpoint(baseline, baselineAad)
+            val associated = frame(listOf("DC_EXPLICIT_WORKING_COPY_V1",
+                ExplicitMappingAuthorizationVerifier.sha256(baselineAad)))
+            val working = File(baseline.parentFile, "explicit-v2-working.aesgcm")
+            try {
+                require(!Files.isSymbolicLink(working.toPath()))
+                val originals = unpackAnswers(envelope, imported)
+                require(ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, originals) ==
+                    expectedCommitment)
+                val current = if (working.exists()) openCheckpoint(working, associated) else imported.copyOf()
+                val expectedClear = packAnswers(envelope, previous)
+                val nextClear = packAnswers(envelope, next)
+                try {
+                    require(MessageDigest.isEqual(current, expectedClear)) {
+                        "Working copy changed; reopen before saving"
+                    }
+                    if (!working.exists() || !MessageDigest.isEqual(current, nextClear)) {
+                        val encrypted = cipher.seal(nextClear, associated)
+                        require(encrypted.size in 30..MAX_CHECKPOINT)
+                        // Authenticate the candidate before replacing an existing save.
+                        val readback = cipher.open(encrypted, associated)
+                        try {
+                            require(MessageDigest.isEqual(readback, nextClear))
+                        } finally {
+                            readback.fill(0)
+                        }
+                        val pending = File.createTempFile(".explicit-working-", ".pending", working.parentFile)
+                        try {
+                            FileOutputStream(pending).use {
+                                it.write(encrypted)
+                                it.fd.sync()
+                            }
+                            require(pending.renameTo(working)) { "Atomic working save failed" }
+                        } finally {
+                            pending.delete()
+                        }
+                    }
+                    Evidence("QUARANTINED_EXPLICIT_WORKING_COPY_NO_AUTHORITY")
+                } finally {
+                    current.fill(0)
+                    expectedClear.fill(0)
+                    nextClear.fill(0)
+                }
+            } finally {
+                imported.fill(0)
+            }
+        }
+    }
+
     private fun checkpointFile(
         binding: QuarantinedWorkDraft,
         envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,

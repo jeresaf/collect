@@ -249,6 +249,41 @@ class ProtectedTypedReviewStoreTest {
         rejects { recoverCheckpoint(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
         val checkpointFile = File(file.parentFile, "explicit-v2-values.aesgcm")
         assertTrue(checkpointFile.isFile)
+        val originalCiphertext = checkpointFile.readBytes()
+        fun workingSave(previous: Map<String, String>, next: Map<String, String>) =
+            provenance().rehearseWorkingSave(b, id(2), envelope, receipt, receipt, expected,
+                keys.public, 1790000002, allow, xml, commitment, previous, next)
+        val edited = mapOf(path to "43")
+        val secondEdit = mapOf(path to "44")
+        val workingFile = File(file.parentFile, "explicit-v2-working.aesgcm")
+        assertFalse(workingFile.exists())
+        rejects { workingSave(answers, mapOf(path to "invalid integer")) }
+        assertFalse(workingFile.exists())
+        val savedEdit = workingSave(answers, edited)
+        assertFalse(savedEdit.canOpenEditor)
+        assertFalse(savedEdit.canUpload)
+        assertTrue(workingFile.isFile)
+        val savedCiphertext = workingFile.readBytes()
+        // New store object, stale save rejected, exact retry does not rewrite.
+        rejects { workingSave(answers, secondEdit) }
+        assertTrue(savedCiphertext.contentEquals(workingFile.readBytes()))
+        assertEquals(savedEdit, workingSave(edited, edited))
+        assertTrue(savedCiphertext.contentEquals(workingFile.readBytes()))
+        assertEquals(savedEdit, workingSave(edited, secondEdit))
+        assertTrue(originalCiphertext.contentEquals(checkpointFile.readBytes()))
+        assertEquals("RECOVERED_NATIVE_SERIALIZATION_NO_AUTHORITY", recoverCheckpoint(serialize = true)?.state)
+        rejects { workingSave(edited, answers) }
+        val area = File(disk.root, "recordwork-committed/$project/$work")
+        assertTrue(area.mkdirs())
+        val attempt = File(area, "protected-attempt-request.aesgcm")
+        assertTrue(attempt.createNewFile())
+        rejects { workingSave(secondEdit, answers) }
+        assertTrue(attempt.delete())
+        val changedWorking = workingFile.readBytes()
+        changedWorking[changedWorking.lastIndex] = (changedWorking.last().toInt() xor 1).toByte()
+        workingFile.writeBytes(changedWorking)
+        rejects { workingSave(secondEdit, answers) }
+        assertTrue(originalCiphertext.contentEquals(checkpointFile.readBytes()))
         assertFalse(File(file.parentFile, "private-answers.aesgcm").exists())
         val tampered = checkpointFile.readBytes()
         tampered[tampered.lastIndex] = (tampered.last().toInt() xor 1).toByte()

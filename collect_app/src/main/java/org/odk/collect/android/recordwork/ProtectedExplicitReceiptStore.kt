@@ -175,7 +175,8 @@ internal class ProtectedExplicitReceiptStore(
         nowEpochSecond: Long,
         veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
         targetXForm: String,
-        expectedCommitment: String
+        expectedCommitment: String,
+        rehearseSerialization: Boolean = false
     ): Evidence? {
         verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
             expected, trustedKey, nowEpochSecond, veto)
@@ -194,11 +195,25 @@ internal class ProtectedExplicitReceiptStore(
         require(ExplicitMappingRestrictedDeliveryVerifier.inspect(envelope, receipt, snapshot,
             targetXForm, expectedReceipt, expectedCommitment, trustedKey, expected,
             nowEpochSecond, veto, binding).state == VERIFIED_DELIVERY)
+        if (rehearseSerialization) {
+            require(ExplicitMappingNativeSerializationProbe.accepts(targetXForm, envelope.scope, snapshot, binding))
+            verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+                expected, trustedKey, nowEpochSecond, veto)
+        }
         synchronized(ProtectedDraftComponentLock.monitor) {
             ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
-            checkpointFile(binding, envelope, receipt)
+            val file = checkpointFile(binding, envelope, receipt)
+            val clear = openCheckpoint(file, checkpointAad(binding, envelope, receipt, expectedCommitment))
+            val expectedClear = packAnswers(envelope, snapshot)
+            try {
+                require(MessageDigest.isEqual(clear, expectedClear))
+            } finally {
+                clear.fill(0)
+                expectedClear.fill(0)
+            }
         }
-        return Evidence("RECOVERED_EXPLICIT_VALUES_NO_AUTHORITY")
+        return Evidence(if (rehearseSerialization) "RECOVERED_NATIVE_SERIALIZATION_NO_AUTHORITY"
+            else "RECOVERED_EXPLICIT_VALUES_NO_AUTHORITY")
     }
 
     private fun checkpointFile(

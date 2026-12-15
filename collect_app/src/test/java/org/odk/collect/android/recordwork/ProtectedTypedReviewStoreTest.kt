@@ -153,8 +153,9 @@ class ProtectedTypedReviewStoreTest {
         val xml = """
             <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms">
               <h:head><h:title>Checkpoint fixture</h:title><model>
-                <instance><data id="household" version="2"><age/><meta><instanceID/></meta></data></instance>
+                <instance><data id="household" version="2"><age/><defaulted>target default</defaulted><meta><instanceID/></meta></data></instance>
                 <bind nodeset="/data/age" type="int"/>
+                <bind nodeset="/data/defaulted" type="string"/>
                 <bind nodeset="/data/meta/instanceID" type="string"/>
               </model></h:head>
               <h:body><input ref="/data/age"><label>Age</label></input></h:body>
@@ -213,6 +214,8 @@ class ProtectedTypedReviewStoreTest {
         assertEquals(b.reservedInstanceId, meta.getChild("instanceID", 0)?.value?.value)
         assertEquals(b.sourceInstanceId, meta.getChild("deprecatedID", 0)?.value?.value)
         assertEquals(42, native.mainInstance.root.getChild("age", 0)?.value?.value)
+        assertTrue(ExplicitMappingNativeSerializationProbe.accepts(xml, scope, answers, b))
+        assertFalse(ExplicitMappingNativeSerializationProbe.accepts(xml, scope, answers, b.copy(targetVersion = "3")))
         org.junit.Assert.assertNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
             xml, scope, answers, b.copy(reservedInstanceId = b.sourceInstanceId)))
         org.junit.Assert.assertNull(ExplicitMappingNativeScalarProbe.prepareDisposable(
@@ -222,9 +225,10 @@ class ProtectedTypedReviewStoreTest {
             provenance().checkpoint(b, id(2), envelope, receipt, receipt, expected, keys.public,
                 1790000002, allow, xml, values, digest)
         fun recoverCheckpoint(digest: String = commitment,
-                              veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
+                              veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow,
+                              serialize: Boolean = false) =
             provenance().recoverCheckpoint(b, id(2), envelope, receipt, receipt, expected, keys.public,
-                1790000002, veto, xml, digest)
+                1790000002, veto, xml, digest, serialize)
         org.junit.Assert.assertNull(recoverCheckpoint())
         val incomplete = File(file.parentFile, ".explicit-values-crash.pending")
         incomplete.writeText("interrupted")
@@ -235,6 +239,9 @@ class ProtectedTypedReviewStoreTest {
         assertFalse(checkpoint.canUpload)
         assertEquals(checkpoint, saveCheckpoint())
         assertEquals("RECOVERED_EXPLICIT_VALUES_NO_AUTHORITY", recoverCheckpoint()?.state)
+        assertEquals("RECOVERED_NATIVE_SERIALIZATION_NO_AUTHORITY", recoverCheckpoint(serialize = true)?.state)
+        assertFalse(requireNotNull(recoverCheckpoint(serialize = true)).canUpload)
+        assertTrue(file.parentFile.listFiles().orEmpty().none { it.name.endsWith(".xml") })
         rejects { saveCheckpoint(mapOf(path to "43")) }
         rejects { saveCheckpoint(mapOf(path to "43"),
             ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, mapOf(path to "43"))) }

@@ -270,6 +270,27 @@ class ProtectedTypedReviewStoreTest {
         assertEquals(savedEdit, workingSave(edited, edited))
         assertTrue(savedCiphertext.contentEquals(workingFile.readBytes()))
         assertEquals(savedEdit, workingSave(edited, secondEdit))
+        // Reconstruct the independently expected wire digest for this synthetic
+        // native model. The working-copy path must use the latest saved values.
+        val attemptId = id(21)
+        fun wire(values: Map<String, String>, attempt: String = attemptId): String {
+            val nativeEvidence = requireNotNull(ExplicitMappingNativeSerializationProbe.inspect(xml, scope, values, b))
+            return ProtectedWireCommitment.compute(id(2), mapping.intendedActorId, work,
+                source, target, attempt, b.reservedInstanceId, RecordWorkType.AMENDMENT, nativeEvidence)
+        }
+        fun recoverWire(digest: String = wire(secondEdit), attempt: String = attemptId,
+                        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
+            provenance().rehearseWorkingSubmission(b, id(2), envelope, receipt, receipt,
+                expected, keys.public, 1790000002, veto, xml, commitment, attempt, digest)
+        val recoveredWire = recoverWire()
+        assertEquals("RECOVERED_EXPLICIT_WORKING_WIRE_NO_AUTHORITY", recoveredWire.state)
+        assertFalse(recoveredWire.canUpload)
+        assertFalse(recoveredWire.canOpenEditor)
+        rejects { recoverWire(wire(answers)) }
+        rejects { recoverWire(wire(edited)) }
+        rejects { recoverWire(attempt = id(22)) }
+        rejects { recoverWire(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
+
         assertTrue(originalCiphertext.contentEquals(checkpointFile.readBytes()))
         assertEquals("RECOVERED_NATIVE_SERIALIZATION_NO_AUTHORITY", recoverCheckpoint(serialize = true)?.state)
         rejects { workingSave(edited, answers) }
@@ -278,10 +299,12 @@ class ProtectedTypedReviewStoreTest {
         val attempt = File(area, "protected-attempt-request.aesgcm")
         assertTrue(attempt.createNewFile())
         rejects { workingSave(secondEdit, answers) }
+        rejects { recoverWire() }
         assertTrue(attempt.delete())
         val changedWorking = workingFile.readBytes()
         changedWorking[changedWorking.lastIndex] = (changedWorking.last().toInt() xor 1).toByte()
         workingFile.writeBytes(changedWorking)
+        rejects { recoverWire() }
         rejects { workingSave(secondEdit, answers) }
         assertTrue(originalCiphertext.contentEquals(checkpointFile.readBytes()))
         assertFalse(File(file.parentFile, "private-answers.aesgcm").exists())

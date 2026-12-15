@@ -21,7 +21,16 @@ internal object ExplicitMappingNativeSerializationProbe {
         scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
         answers: Map<String, String>,
         binding: QuarantinedWorkDraft
-    ): Boolean = try {
+    ): Boolean = inspect(targetXForm, scope, answers, binding) != null
+
+    // Internal digest-only evidence for the exact serialized bytes. Do not log
+    // or return it to an untrusted caller; it is not a confidentiality primitive.
+    internal fun inspect(
+        targetXForm: String,
+        scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
+        answers: Map<String, String>,
+        binding: QuarantinedWorkDraft
+    ): ProtectedAttemptedPackageEvidence? = try {
         require(scope.mapping.manifest.rules.all {
             it.type == ExplicitScalarType.TEXT || it.type == ExplicitScalarType.INTEGER
         })
@@ -95,11 +104,12 @@ internal object ExplicitMappingNativeSerializationProbe {
                 }
             }
             compare(form.instance.root, root, 0)
-            true
+            ProtectedAttemptedPackageEvidence(bytes.size,
+                ExplicitMappingAuthorizationVerifier.sha256(bytes), emptyList())
         } finally {
             bytes.fill(0)
         }
     } catch (_: Exception) {
-        false
+        null
     }
 }

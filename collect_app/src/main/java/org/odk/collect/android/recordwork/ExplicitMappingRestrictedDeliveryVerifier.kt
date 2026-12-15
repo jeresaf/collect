@@ -23,6 +23,7 @@ internal object ExplicitMappingRestrictedDeliveryVerifier {
     }
 
     data class Evidence(val state: String) {
+        val canReadHistoricalAnswers: Boolean get() = false
         val canTransfer: Boolean get() = false
         val canFinalize: Boolean get() = false
         val canUpload: Boolean get() = false
@@ -72,7 +73,11 @@ internal object ExplicitMappingRestrictedDeliveryVerifier {
             verifier.inspectV2(envelope, trustedKey, expectedScope, nowEpochSecond, veto).state !=
             "VERIFIED_CONSENT_BOUND_V2_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT" ||
             commitment(envelope, receipt, snapshot) != expectedCommitment ||
-            !ExplicitMappingNativeScalarProbe.accepts(targetXForm, envelope.scope, snapshot)) {
+            !ExplicitMappingNativeScalarProbe.accepts(targetXForm, envelope.scope, snapshot) ||
+            // Native validation may be slow. Recheck the independent veto before
+            // returning evidence; this is still not an operational authorization.
+            verifier.inspectV2(envelope, trustedKey, expectedScope, nowEpochSecond, veto).state !=
+            "VERIFIED_CONSENT_BOUND_V2_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT") {
             Evidence("BLOCKED_RESTRICTED_DELIVERY_EVIDENCE")
         } else {
             Evidence("VERIFIED_RESTRICTED_DELIVERY_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT")

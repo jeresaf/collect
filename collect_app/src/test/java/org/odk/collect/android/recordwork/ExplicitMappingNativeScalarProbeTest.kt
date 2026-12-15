@@ -1,10 +1,14 @@
 package org.odk.collect.android.recordwork
 
 import org.javarosa.model.xform.XFormsModule
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
+import java.util.Base64
+import java.security.KeyPairGenerator
+import java.security.Signature
 
 class ExplicitMappingNativeScalarProbeTest {
     private fun id(n: Long) = UUID(0, n).toString()
@@ -43,6 +47,51 @@ class ExplicitMappingNativeScalarProbeTest {
         assertFalse(ExplicitMappingNativeScalarProbe.accepts(xml, scope, emptyMap()))
         assertFalse(ExplicitMappingNativeScalarProbe.accepts(xml, scope, values + ("/data/secret" to "hidden")))
         assertFalse(ExplicitMappingNativeScalarProbe.accepts(xml, scope, mapOf("/data/renamed" to " ")))
+    }
+
+    @Test fun signedReceiptBoundDeliveryValidatesNativeValuesButNeverGrantsAuthority() {
+        XFormsModule().registerModule()
+        val xml = form()
+        val scope = scope(xml, ExplicitScalarType.TEXT)
+        val verifier = ExplicitMappingAuthorizationVerifier
+        val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val canonical = verifier.canonicalBytes(scope)
+        val signer = Signature.getInstance("Ed25519")
+        signer.initSign(keys.private)
+        signer.update(canonical)
+        val envelope = ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope(scope,
+            Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign()))
+        val receipt = ExplicitMappingRestrictedDeliveryVerifier.Receipt(id(11), id(1), id(4), id(12))
+        val answers = mapOf("/data/renamed" to " synthetic café ")
+        val commitment = ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, answers)
+        val expected = ExplicitMappingAuthorizationVerifier.Expected(verifier.sha256(canonical),
+            id(9), "synthetic-key")
+        val allow = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> false }
+        val blocked = "BLOCKED_RESTRICTED_DELIVERY_EVIDENCE"
+        fun inspect(values: Map<String, String> = answers, formXml: String = xml,
+                    received: ExplicitMappingRestrictedDeliveryVerifier.Receipt = receipt,
+                    now: Long = 1790000002,
+                    veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto? = allow) =
+            ExplicitMappingRestrictedDeliveryVerifier.inspect(envelope, received, values, formXml,
+                receipt, commitment, keys.public, expected, now, veto)
+        val proof = inspect()
+        assertEquals("VERIFIED_RESTRICTED_DELIVERY_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT", proof.state)
+        assertFalse(proof.canReadHistoricalAnswers)
+        assertFalse(proof.canTransfer)
+        assertFalse(proof.canFinalize)
+        assertFalse(proof.canUpload)
+        assertFalse(proof.toString().contains("synthetic café"))
+        assertEquals(blocked, inspect(values = mapOf("/data/renamed" to "changed")).state)
+        assertEquals(blocked, inspect(values = answers + ("/data/extra" to "hidden")).state)
+        assertEquals(blocked, inspect(formXml = xml + " ").state)
+        assertEquals(blocked, inspect(received = receipt.copy(requestId = id(13))).state)
+        assertEquals(blocked, inspect(now = 1790000060).state)
+        assertEquals(blocked, inspect(veto = null).state)
+        var checks = 0
+        assertEquals(blocked, inspect(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ ->
+            ++checks > 1
+        }).state)
+        assertEquals(2, checks)
     }
 
     @Test fun rejectsTypeMismatchAndInvalidInteger() {

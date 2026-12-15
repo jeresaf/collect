@@ -35,6 +35,45 @@ prepare_ui_device() {
   return 1
 }
 
+# Distinguish host-side backend/TLS availability from emulator network
+# and UI failures. No response body, credentials or raw logcat is exported.
+host_health() {
+  local phase="$1" attempt
+  for attempt in $(seq 1 15); do
+    if curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+      --cacert /tmp/u06-t04a-tls/ca.crt --resolve localhost:8443:127.0.0.1 \
+      https://localhost:8443/actuator/health 2>/dev/null | grep -q '"status":"UP"'; then
+      echo "U06_HOST_HEALTH phase=${phase} state=UP"
+      return 0
+    fi
+    sleep 2
+  done
+  echo "::error::U06_HOST_HEALTH phase=${phase} state=UNAVAILABLE"
+  return 1
+}
+
+# An error diagnosis must never replace the original exit status or retry
+# stateful instrumentation. This is a read-only host-side probe.
+diagnose_exit() {
+  local status="$?"
+  if [[ "$status" != 0 ]]; then
+    if curl --fail --silent --connect-timeout 2 --max-time 5 \
+      --cacert /tmp/u06-t04a-tls/ca.crt --resolve localhost:8443:127.0.0.1 \
+      https://localhost:8443/actuator/health 2>/dev/null | grep -q '"status":"UP"'; then
+      echo "U06_FAILURE_HOST_HEALTH state=UP"
+    else
+      echo "U06_FAILURE_HOST_HEALTH state=UNAVAILABLE"
+    fi
+    if [[ "$(docker inspect -f '{{.State.Running}}' u06-t04a-tls 2>/dev/null || true)" == true ]]; then
+      echo "U06_FAILURE_TLS_CONTAINER state=RUNNING"
+    else
+      echo "U06_FAILURE_TLS_CONTAINER state=UNAVAILABLE"
+    fi
+  fi
+  return "$status"
+}
+trap diagnose_exit EXIT
+
 # Acquire and compile before executing any stateful instrumentation. Retry
 # only recognized dependency-download throttling, never test failures.
 build_with_rate_limit_retry() {
@@ -71,6 +110,7 @@ build_with_rate_limit_retry() {
 build_with_rate_limit_retry /tmp/u06-initial-build.log \
   :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest
 
+host_health initial-instrumentation
 ./gradlew :collect_app:connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest,org.odk.collect.android.recordwork.ConnectedRecordDiscoveryTest,org.odk.collect.android.recordwork.ConnectedStaleWorkRecoveryTest,org.odk.collect.android.recordwork.ConnectedRecoveryUiDenialTest,org.odk.collect.android.recordwork.ExplicitMappingAuthorizationDeviceTest \
   --no-daemon --stacktrace
@@ -174,6 +214,7 @@ do
   adb shell am force-stop "$APP_ID"
   adb shell pm clear "$APP_ID" >/dev/null
   prepare_ui_device
+  host_health first-launch-ui
   # Fresh synthetic diagnostic window; no raw logcat is exported.
   adb logcat -c
   adb shell am instrument -w -e class "${ui_class}#${method}" \

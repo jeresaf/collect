@@ -23,7 +23,7 @@ internal class ProtectedExplicitReceiptStore(
     private val cipher: PrivateDraftCipher,
     private val vault: QuarantinedWorkDraftVault = QuarantinedWorkDraftVault(root)
 ) {
-    data class Evidence(val state: String) {
+    data class Evidence(val state: String, val workingRevision: String? = null) {
         val canOpenEditor: Boolean get() = false
         val canTransfer: Boolean get() = false
         val canFinalize: Boolean get() = false
@@ -219,7 +219,8 @@ internal class ProtectedExplicitReceiptStore(
     /**
      * Synthetic working-copy save/recovery rehearsal. The imported checkpoint
      * is immutable; only a separate encrypted working copy can change.
-     * Exact expected previous values provide process-local compare-and-save.
+     * Expected encrypted revision and previous values provide process-local
+     * compare-and-save, including changes away from and back to prior values.
      * No UI, transport or production caller is wired to this method.
      */
     fun rehearseWorkingSave(
@@ -234,6 +235,7 @@ internal class ProtectedExplicitReceiptStore(
         veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
         targetXForm: String,
         expectedCommitment: String,
+        expectedRevision: String?,
         expectedPrevious: Map<String, String>,
         proposed: Map<String, String>
     ): Evidence {
@@ -262,14 +264,16 @@ internal class ProtectedExplicitReceiptStore(
                 val originals = unpackAnswers(envelope, imported)
                 require(ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, originals) ==
                     expectedCommitment)
-                val current = if (working.exists()) openCheckpoint(working, associated) else imported.copyOf()
+                val prior = if (working.exists()) openWorking(working, associated) else null
+                val current = prior?.clear ?: imported.copyOf()
                 val expectedClear = packAnswers(envelope, previous)
                 val nextClear = packAnswers(envelope, next)
                 try {
-                    require(MessageDigest.isEqual(current, expectedClear)) {
+                    require(prior?.revision == expectedRevision && MessageDigest.isEqual(current, expectedClear)) {
                         "Working copy changed; reopen before saving"
                     }
-                    if (!working.exists() || !MessageDigest.isEqual(current, nextClear)) {
+                    var revision = prior?.revision
+                    if (prior == null || !MessageDigest.isEqual(current, nextClear)) {
                         val encrypted = cipher.seal(nextClear, associated)
                         require(encrypted.size in 30..MAX_CHECKPOINT)
                         // Authenticate the candidate before replacing an existing save.
@@ -286,11 +290,12 @@ internal class ProtectedExplicitReceiptStore(
                                 it.fd.sync()
                             }
                             require(pending.renameTo(working)) { "Atomic working save failed" }
+                            revision = ExplicitMappingAuthorizationVerifier.sha256(encrypted)
                         } finally {
                             pending.delete()
                         }
                     }
-                    Evidence("QUARANTINED_EXPLICIT_WORKING_COPY_NO_AUTHORITY")
+                    Evidence("QUARANTINED_EXPLICIT_WORKING_COPY_NO_AUTHORITY", requireNotNull(revision))
                 } finally {
                     current.fill(0)
                     expectedClear.fill(0)
@@ -320,10 +325,12 @@ internal class ProtectedExplicitReceiptStore(
         veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
         targetXForm: String,
         expectedCommitment: String,
+        expectedRevision: String,
         attemptId: String,
         expectedWireCommitment: String
     ): Evidence {
-        require(expectedWireCommitment.matches(Regex("[0-9a-f]{64}")) &&
+        require(expectedRevision.matches(Regex("[0-9a-f]{64}")) &&
+            expectedWireCommitment.matches(Regex("[0-9a-f]{64}")) &&
             ProtectedWireCommitment.uuid(attemptId) != "00000000-0000-0000-0000-000000000000")
         requireNotNull(recoverCheckpoint(binding, serverProjectId, envelope, receipt,
             expectedReceipt, expected, trustedKey, nowEpochSecond, veto,
@@ -331,7 +338,7 @@ internal class ProtectedExplicitReceiptStore(
         val baselineAad = checkpointAad(binding, envelope, receipt, expectedCommitment)
         val associated = frame(listOf("DC_EXPLICIT_WORKING_COPY_V1",
             ExplicitMappingAuthorizationVerifier.sha256(baselineAad)))
-        fun readCurrent(): Map<String, String> {
+        fun readCurrent(): Pair<String, Map<String, String>> {
             ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
             val baseline = checkpointFile(binding, envelope, receipt)
             val original = openCheckpoint(baseline, baselineAad)
@@ -342,19 +349,20 @@ internal class ProtectedExplicitReceiptStore(
                 require(!Files.isSymbolicLink(working.toPath()))
                 // Never silently fall back to historical values when the
                 // caller expects a saved working copy.
-                val clear = openCheckpoint(working, associated)
+                val snapshot = openWorking(working, associated)
                 try {
-                    return unpackAnswers(envelope, clear)
+                    return snapshot.revision to unpackAnswers(envelope, snapshot.clear)
                 } finally {
-                    clear.fill(0)
+                    snapshot.clear.fill(0)
                 }
             } finally {
                 original.fill(0)
             }
         }
         val snapshot = synchronized(ProtectedDraftComponentLock.monitor) { readCurrent() }
+        require(snapshot.first == expectedRevision) { "Working revision changed; reopen before submission" }
         val local = requireNotNull(ExplicitMappingNativeSerializationProbe.inspect(
-            targetXForm, envelope.scope, snapshot, binding))
+            targetXForm, envelope.scope, snapshot.second, binding))
         val wire = ProtectedWireCommitment.compute(serverProjectId,
             envelope.scope.mapping.intendedActorId, binding.workId, binding.sourceSubmissionId,
             binding.targetFormVersionId, attemptId, binding.reservedInstanceId,
@@ -366,7 +374,7 @@ internal class ProtectedExplicitReceiptStore(
         synchronized(ProtectedDraftComponentLock.monitor) {
             require(readCurrent() == snapshot) { "Working copy changed during serialization" }
         }
-        return Evidence("RECOVERED_EXPLICIT_WORKING_WIRE_NO_AUTHORITY")
+        return Evidence("RECOVERED_EXPLICIT_WORKING_WIRE_NO_AUTHORITY", snapshot.first)
     }
 
     private fun checkpointFile(
@@ -434,6 +442,20 @@ internal class ProtectedExplicitReceiptStore(
         }
         require(input.available() == 0)
         return result
+    }
+
+    private class OpenWorking(val revision: String, val clear: ByteArray)
+
+    // Derive an opaque local revision from the exact authenticated ciphertext.
+    // Randomized AEAD makes a new save a new revision even if values repeat.
+    // This is not a server token or protection against filesystem rollback.
+    private fun openWorking(file: File, associated: ByteArray): OpenWorking {
+        require(file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+            file.length() in 30..MAX_CHECKPOINT.toLong())
+        val encrypted = file.readBytes()
+        require(encrypted.size in 30..MAX_CHECKPOINT)
+        val revision = ExplicitMappingAuthorizationVerifier.sha256(encrypted)
+        return OpenWorking(revision, cipher.open(encrypted, associated))
     }
 
     private fun openCheckpoint(file: File, associated: ByteArray): ByteArray {

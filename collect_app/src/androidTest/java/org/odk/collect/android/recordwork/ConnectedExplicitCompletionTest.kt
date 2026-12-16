@@ -23,8 +23,8 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 
-/** Actual Android HTTPS against a committed synthetic backend test fixture.
- * No production endpoint or historical answers; fixture asset is CI-only. */
+/** Actual Android HTTPS acceptance and recovery against an isolated synthetic backend.
+ * No production endpoint or historical answers; fixture metadata is a private CI-only file. */
 @RunWith(AndroidJUnit4::class)
 class ConnectedExplicitCompletionTest {
     @Test
@@ -32,7 +32,7 @@ class ConnectedExplicitCompletionTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val assets = instrumentation.context.assets
         val fixtureFile = File(instrumentation.targetContext.filesDir, "u06_completion_fixture.json")
-        require(fixtureFile.isFile && fixtureFile.length() in 1..8192)
+        require(fixtureFile.isFile && fixtureFile.length() in 1L..8192L)
         val f = JSONObject(fixtureFile.readText())
         require(fixtureFile.delete() && f.getBoolean("deviceUpload"))
         val q = f.getJSONObject("query")

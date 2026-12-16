@@ -59,6 +59,49 @@ jobs:
             if [[ "$attempt" == 3 ]]; then exit 1; fi
             sleep "$((attempt * 30))"
           done
+      - name: Qualify and seal fixture Maven dependencies on the shared backend runner
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping'
+        working-directory: backend-reference/backend
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$U08_BACKEND_SHA"
+          d="$RUNNER_TEMP/u06-completion-maven"
+          mkdir -m 700 "$d"
+          printf '%s\n' '<settings/>' > "$d/settings.xml"
+          # Actually execute the selected PostgreSQL test, not just test-compile:
+          # Surefire can acquire its JUnit provider only when tests run.
+          # No bridge properties are set: this is the ordinary loopback gate.
+          mvn -s "$d/settings.xml" -Dmaven.repo.local="$HOME/.m2/repository" -C -B -ntp \
+            '-Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement' test
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path('target/surefire-reports/TEST-org.odk.platform.security.OpenRosaRealHttpPostgresIT.xml')
+          root = ET.parse(p).getroot()
+          cases = [c for c in root.findall('testcase')
+                   if c.get('name') == 'u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement']
+          assert len(cases) == 1
+          assert not any(child.tag in ('failure', 'error', 'skipped') for child in cases[0])
+          PY
+          # Preserve repository-origin metadata, excluding failed/partial downloads.
+          # Export neither Maven credentials nor test fixture state.
+          tar --exclude='*.lastUpdated' --exclude='*.part' --exclude='*.part.lock' \
+            -C "$HOME/.m2" -czf "$d/repository.tar.gz" repository
+          cd "$d"
+          printf '%s\n' "$U08_BACKEND_SHA" > source-commit.txt
+          printf '%s\n' "$U08_ANDROID_SHA" > android-commit.txt
+          sha256sum repository.tar.gz settings.xml source-commit.txt android-commit.txt > SHA256SUMS
+          echo "U06_COMPLETION_MAVEN_REPOSITORY_QUALIFIED"
+      - name: Publish qualified Maven repository for the isolated completion profile
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping'
+        uses: actions/upload-artifact@v4
+        with:
+          name: u06-completion-maven-${{ github.run_id }}
+          path: ${{ runner.temp }}/u06-completion-maven/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: Record source pin and executable jar digest
         run: |
           set -euo pipefail
@@ -210,13 +253,29 @@ jobs:
           ref: ${{ env.U08_BACKEND_SHA }}
           path: completion-backend
           persist-credentials: false
-      - name: Compile isolated pending amendment fixture
+      - name: Download the same-run qualified completion Maven repository
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && matrix.ack-profile == 'bound-amendment-lost-response'
+        uses: actions/download-artifact@v4
+        with:
+          name: u06-completion-maven-${{ github.run_id }}
+          path: ${{ runner.temp }}/u06-completion-maven
+      - name: Verify provenance and compile isolated pending amendment fixture offline
         if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && matrix.ack-profile == 'bound-amendment-lost-response'
         run: |
           set -euo pipefail
           test "$(git -C completion-backend rev-parse HEAD)" = "$U08_BACKEND_SHA"
+          d="$RUNNER_TEMP/u06-completion-maven"
+          (
+            cd "$d"
+            sha256sum -c SHA256SUMS
+            test "$(cat source-commit.txt)" = "$U08_BACKEND_SHA"
+            test "$(cat android-commit.txt)" = "$U08_ANDROID_SHA"
+            test ! -e repository
+            tar -xzf repository.tar.gz
+          )
           cd completion-backend/backend
-          mvn -B -ntp -DskipTests test-compile
+          mvn -s "$d/settings.xml" -Dmaven.repo.local="$d/repository" -o -C -B -ntp -DskipTests test-compile
+          echo "U06_COMPLETION_FIXTURE_OFFLINE_COMPILE_PASS"
       - name: Generate per-run CA and SSL endpoint for emulator host bridge
         run: |
           set -euo pipefail

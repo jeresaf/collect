@@ -146,12 +146,16 @@ if [[ -d completion-backend/backend ]]; then
   # Create the signed READY fixture only after the APKs have been installed.
   # Keep the original short grant lifetime; never mint a long-lived test grant.
   test "$(git -C completion-backend rev-parse HEAD)" = "$U08_BACKEND_SHA"
+  d="${RUNNER_TEMP:?Missing runner temporary directory}/u06-completion-maven"
+  test -f "$d/settings.xml"
+  test -d "$d/repository"
   (
     umask 077
     mkdir /tmp/u06-completion-bridge
     cd completion-backend/backend
     set +e
-    mvn -B -ntp -Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement \
+    mvn -s "$d/settings.xml" -Dmaven.repo.local="$d/repository" -o -C -B -ntp \
+      -Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement \
       -Du06.synthetic.device.bridge=/tmp/u06-completion-bridge -Du06.synthetic.device.upload=true test \
       > /tmp/u06-completion-bridge/backend.log 2>&1
     printf '%s\n' "$?" > /tmp/u06-completion-bridge/backend.exit

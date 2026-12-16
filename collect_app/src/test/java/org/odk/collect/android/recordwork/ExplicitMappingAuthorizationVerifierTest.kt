@@ -42,6 +42,24 @@ class ExplicitMappingAuthorizationVerifierTest {
         val answers = mapOf("/data/renamed" to " synthetic café ")
         val commitment = ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, answers)
         assertEquals("c29461bd87c55e3e898cb113f334c461c523e6c92923b842483a1924bbee9d6e", commitment)
+        val frame = ExplicitMappingRestrictedDeliveryVerifier.wireFrame(envelope, receipt, answers)
+        assertEquals(commitment, verifier.sha256(frame))
+        assertEquals(answers, ExplicitMappingRestrictedDeliveryVerifier.decodeFrame(
+            envelope, receipt, commitment, frame))
+        fun reject(bytes: ByteArray) {
+            // Even a recomputed synthetic hash cannot bypass structural checks.
+            assertTrue(runCatching { ExplicitMappingRestrictedDeliveryVerifier.decodeFrame(
+                envelope, receipt, verifier.sha256(bytes), bytes) }.isFailure)
+        }
+        reject(frame.copyOf(frame.size - 1))
+        reject(frame + byteArrayOf(0))
+        reject(frame.copyOf().also { it[0] = 0x7f })
+        reject(frame.copyOf().also { it[it.lastIndex] = 0xff.toByte() })
+        reject(ByteArray(2_097_153))
+        assertTrue(runCatching { ExplicitMappingRestrictedDeliveryVerifier.decodeFrame(
+            envelope, receipt.copy(requestId = id(13)), commitment, frame) }.isFailure)
+        assertTrue(runCatching { ExplicitMappingRestrictedDeliveryVerifier.decodeFrame(
+            envelope, receipt, "0".repeat(64), frame) }.isFailure)
         org.junit.Assert.assertNotEquals(commitment,
             ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt.copy(requestId = id(13)), answers))
         org.junit.Assert.assertNotEquals(commitment,

@@ -233,7 +233,16 @@ class ProtectedTypedReviewStoreTest {
         val incomplete = File(file.parentFile, ".explicit-values-crash.pending")
         incomplete.writeText("interrupted")
         org.junit.Assert.assertNull(recoverCheckpoint())
-        val checkpoint = saveCheckpoint()
+        val deliveryFrame = ExplicitMappingRestrictedDeliveryVerifier.wireFrame(envelope, receipt, answers)
+        fun saveFrame(bytes: ByteArray = deliveryFrame,
+                      veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
+            provenance().checkpointFrame(b, id(2), envelope, receipt, receipt, expected, keys.public,
+                1790000002, veto, xml, bytes, commitment)
+        rejects { saveFrame(deliveryFrame + byteArrayOf(0)) }
+        rejects { saveFrame(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
+        org.junit.Assert.assertNull(recoverCheckpoint())
+        val checkpoint = saveFrame()
+        assertEquals(checkpoint, saveFrame())
         assertEquals("QUARANTINED_EXPLICIT_VALUES_NO_AUTHORITY", checkpoint.state)
         assertFalse(checkpoint.canOpenEditor)
         assertFalse(checkpoint.canUpload)

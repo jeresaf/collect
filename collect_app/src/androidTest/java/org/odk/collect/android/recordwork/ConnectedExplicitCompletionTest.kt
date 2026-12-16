@@ -64,9 +64,14 @@ class ConnectedExplicitCompletionTest {
         whenever(values.getString(ProjectKeys.KEY_SERVER_URL)).thenReturn(base)
         whenever(values.getString(ProjectKeys.KEY_USERNAME)).thenReturn(user)
         whenever(values.getString(ProjectKeys.KEY_PASSWORD)).thenReturn(password)
+        var delayNextResponse = false
         val client = ProtectedAttemptRemoteClient(provider) { destination: URL ->
             (destination.openConnection() as HttpsURLConnection).also {
                 it.sslSocketFactory = tls.socketFactory
+                if (delayNextResponse) {
+                    it.setRequestProperty("X-U06-Synthetic-Delay-Response", "once")
+                    delayNextResponse = false
+                }
             }
         }
         assertTrue(client.inspectSyntheticExplicitCompletion(binding, query()))
@@ -82,5 +87,25 @@ class ConnectedExplicitCompletionTest {
         } catch (e: ProtectedAttemptHttpException) { assertEquals(401, e.code) }
         whenever(values.getString(ProjectKeys.KEY_PASSWORD)).thenReturn(password)
         assertTrue(client.inspectSyntheticExplicitCompletion(binding, query()))
+
+        // Real server verifies the committed evidence before delaying its
+        // first response beyond the client's normal 20-second read timeout.
+        // No mocked connection, shortened timeout or client authority change.
+        delayNextResponse = true
+        try {
+            client.inspectSyntheticExplicitCompletion(binding, query())
+            fail("Delayed verified response must time out")
+        } catch (_: java.net.SocketTimeoutException) {
+            assertTrue(!delayNextResponse)
+        }
+        // A fresh connection and fresh server transaction must recover the
+        // exact same completed receipt without submitting any record.
+        val reopened = ProtectedAttemptRemoteClient(provider) { destination: URL ->
+            (destination.openConnection() as HttpsURLConnection).also {
+                it.sslSocketFactory = tls.socketFactory
+            }
+        }
+        assertTrue(reopened.inspectSyntheticExplicitCompletion(binding, query()))
+        assertTrue(reopened.inspectSyntheticExplicitCompletion(binding, query()))
     }
 }

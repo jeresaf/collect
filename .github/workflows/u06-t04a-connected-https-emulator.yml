@@ -19,7 +19,7 @@ permissions:
 
 env:
   U08_ANDROID_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && '79484113161291369cd6fcd8f3b7a1311dfabef1' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'development') && '629509b3d3d2aa52b396ce0807d0efd3b3626b43' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
+  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && '98437a96ad42b26f5274f22da7fe06d63c9f25a9' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'development') && '629509b3d3d2aa52b396ce0807d0efd3b3626b43' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
 
 jobs:
   backend-build:
@@ -202,6 +202,39 @@ jobs:
           count="$(psql -tAX -h 127.0.0.1 -U odk_user -d odk_platform \
             -c "SELECT count(*) FROM submissions WHERE id IN ('81000000-0000-4000-8000-000000000007','81000000-0000-4000-8000-000000000008')")"
           test "$count" = 2
+      - name: Checkout disposable completion test fixture
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && matrix.ack-profile == 'bound-amendment-lost-response'
+        uses: actions/checkout@v4
+        with:
+          repository: jeresaf/data-collector
+          ref: ${{ env.U08_BACKEND_SHA }}
+          path: completion-backend
+          persist-credentials: false
+      - name: Start isolated committed completion fixture
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && matrix.ack-profile == 'bound-amendment-lost-response'
+        run: |
+          set -euo pipefail
+          test "$(git -C completion-backend rev-parse HEAD)" = "$U08_BACKEND_SHA"
+          umask 077
+          mkdir /tmp/u06-completion-bridge
+          (
+            cd completion-backend/backend
+            set +e
+            mvn -B -ntp -Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement \
+              -Du06.synthetic.device.bridge=/tmp/u06-completion-bridge test \
+              > /tmp/u06-completion-bridge/backend.log 2>&1
+            printf '%s\n' "$?" > /tmp/u06-completion-bridge/backend.exit
+          ) </dev/null >/dev/null 2>&1 &
+          for attempt in $(seq 1 300); do
+            if test -s /tmp/u06-completion-bridge/fixture.json; then break; fi
+            if test -f /tmp/u06-completion-bridge/backend.exit; then
+              echo "::error::Synthetic completion fixture exited before device qualification"
+              exit 1
+            fi
+            sleep 2
+          done
+          test -s /tmp/u06-completion-bridge/fixture.json
+          echo "U06_COMMITTED_COMPLETION_FIXTURE_READY"
       - name: Generate per-run CA and SSL endpoint for emulator host bridge
         run: |
           set -euo pipefail
@@ -235,6 +268,26 @@ jobs:
             }
           }
           NGINX
+          if test -s /tmp/u06-completion-bridge/fixture.json; then
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          f = json.loads(Path('/tmp/u06-completion-bridge/fixture.json').read_text())
+          port = f['port']
+          assert type(port) is int and 1024 <= port <= 65535
+          assert f['project'] == '00000000-0000-0000-0000-000000000099'
+          p = Path('nginx.conf')
+          s = p.read_text()
+          marker = 'location / {'
+          assert s.count(marker) == 1
+          p.write_text(s.replace(marker, f'''location ^~ /v1/projects/{f["project"]}/u06-synthetic-completion/ {{
+                  proxy_pass http://127.0.0.1:{port};
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Forwarded-Proto https;
+                }}
+                ''' + marker))
+          PY
+          fi
           docker run -d --name u06-t04a-tls --network host \
             -v /tmp/u06-t04a-tls:/tls:ro \
             -v /tmp/u06-t04a-tls/nginx.conf:/etc/nginx/nginx.conf:ro nginx:1.27-alpine
@@ -249,6 +302,11 @@ jobs:
           cp /tmp/u06-t04a-tls/ca.crt collect_app/src/androidTest/assets/u06_t04a_ca.pem
           test -s collect_app/src/androidTest/assets/u06_t04a_ca.pem
           test ! -f collect_app/src/main/res/raw/u06_t04a_ca.pem
+          if test -s /tmp/u06-completion-bridge/fixture.json; then
+            cp /tmp/u06-completion-bridge/fixture.json collect_app/src/androidTest/assets/u06_completion_fixture.json
+            chmod 600 collect_app/src/androidTest/assets/u06_completion_fixture.json
+          fi
+          test ! -f collect_app/src/main/assets/u06_completion_fixture.json
       - name: Install Android SDK and Gradle
         uses: android-actions/setup-android@v4
       - name: Install project Android SDK
@@ -296,6 +354,17 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
           script: bash ci/u06-t04c02b-process-restart.sh
+      - name: Verify separate committed completion fixture finished
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && matrix.ack-profile == 'bound-amendment-lost-response'
+        run: |
+          set -euo pipefail
+          test -f /tmp/u06-completion-bridge/device.passed
+          for attempt in $(seq 1 120); do
+            if test -f /tmp/u06-completion-bridge/backend.exit; then break; fi
+            sleep 2
+          done
+          test "$(cat /tmp/u06-completion-bridge/backend.exit)" = 0
+          echo "U06_CONNECTED_COMMITTED_COMPLETION_PASS"
       - name: Verify durable PostgreSQL amendment admission postconditions
         env:
           PGPASSWORD: synthetic-ci-only

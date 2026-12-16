@@ -93,6 +93,15 @@ build_with_rate_limit_retry() {
       if grep -Eq 'Received status code 429 from server|HTTP Status: 429|429 Too Many Requests' "$log"; then
         echo "Gradle diagnostic: HTTP 429 observed"
       fi
+      # Emit only allowlisted failure classes, never raw build output.
+      for signature in 'Gradle build daemon disappeared unexpectedly' 'Could not reserve enough space' 'No space left on device' 'OutOfMemoryError' 'Could not lock' 'Compilation error' 'Could not initialize class' 'SDK location not found' 'Could not find method'; do
+        if grep -Fq "$signature" "$log"; then
+          echo "Gradle diagnostic: $signature"
+        fi
+      done
+      if grep -q '^FAILURE: Build failed with an exception.' "$log"; then
+        echo "Gradle diagnostic: build exception marker observed"
+      fi
       # Report fixed classifications without exposing repository URLs or credentials.
       if grep -Eq 'Could not (GET|HEAD|resolve|get resource)' "$log"; then
         echo "Gradle diagnostic: dependency resolution failure observed"

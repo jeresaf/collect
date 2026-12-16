@@ -19,7 +19,7 @@ permissions:
 
 env:
   U08_ANDROID_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && 'c4117b8b59fe51f251c7738d5f4dfa27b6cdfb9b' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'development') && '629509b3d3d2aa52b396ce0807d0efd3b3626b43' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
+  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && '79484113161291369cd6fcd8f3b7a1311dfabef1' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'development') && '629509b3d3d2aa52b396ce0807d0efd3b3626b43' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
 
 jobs:
   backend-build:

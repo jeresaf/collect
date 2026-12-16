@@ -497,6 +497,147 @@ internal class ProtectedExplicitReceiptStore(
         return Evidence("RECOVERED_EXPLICIT_WORKING_REVISION_NO_AUTHORITY", snapshot.first)
     }
 
+    /** Exact metadata passed to an independently authenticated completion
+     * oracle. No values, editor capability or submission permission. */
+    class CompletionQuery internal constructor(
+        val serverProjectId: String, val actorId: String, val workId: String,
+        val receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        val attemptId: String, val wireCommitment: String,
+        val envelopeSha256: String, val signatureSha256: String
+    ) {
+        override fun toString() = "Explicit completion query (redacted)"
+    }
+
+    /** Rehearse a durable pending latch before any future transport. The
+     * independently reserved attempt is still only synthetic evidence. */
+    fun rehearsePendingCompletion(
+        binding: QuarantinedWorkDraft, serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?, nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String, expectedCommitment: String, expectedRevision: String,
+        attemptId: String, expectedWireCommitment: String
+    ): Evidence {
+        rehearseWorkingSubmission(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto, targetXForm, expectedCommitment,
+            expectedRevision, attemptId, expectedWireCommitment)
+        val query = completionQuery(binding, serverProjectId, envelope, receipt, attemptId, expectedWireCommitment)
+        return synchronized(ProtectedDraftComponentLock.monitor) {
+            require(readWorkingSnapshot(binding, envelope, receipt, expectedCommitment).first == expectedRevision)
+            val area = completionArea(binding)
+            require(!ProtectedSubmissionAttemptGuard.hasAttempt(root, binding))
+            val clear = completionMaterial(query, expectedRevision)
+            try {
+                writeCompletionMarker(binding, area, PENDING_COMPLETION, clear)
+            } finally { clear.fill(0) }
+            Evidence("EXPLICIT_COMPLETION_PENDING_NO_AUTHORITY", expectedRevision)
+        }
+    }
+
+    /** No network client is wired. The oracle must independently confirm
+     * the exact historical completion, not a READY state or fresh grant.
+     * Reconciliation never clears the pending latch or deletes values. */
+    fun rehearseCompletionRecovery(
+        binding: QuarantinedWorkDraft, serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedRevision: String, attemptId: String, expectedWireCommitment: String,
+        independentlyVerifiedCompletion: (CompletionQuery) -> Boolean
+    ): Evidence {
+        val query = completionQuery(binding, serverProjectId, envelope, receipt, attemptId, expectedWireCommitment)
+        val clear = completionMaterial(query, expectedRevision)
+        try {
+            synchronized(ProtectedDraftComponentLock.monitor) {
+                requireCompletionProvenance(binding, envelope, receipt, clear)
+            }
+            // No network-capable callback is invoked under the draft lock.
+            require(independentlyVerifiedCompletion(query)) { "Verified completion unavailable" }
+            return synchronized(ProtectedDraftComponentLock.monitor) {
+                val area = requireCompletionProvenance(binding, envelope, receipt, clear)
+                val completed = File(area, COMPLETED_COMPLETION)
+                require(!Files.isSymbolicLink(completed.toPath()))
+                if (!completed.exists()) writeCompletionMarker(binding, area, COMPLETED_COMPLETION, clear)
+                requireCompletionMarker(binding, area, COMPLETED_COMPLETION, clear)
+                Evidence("EXPLICIT_COMPLETION_RECONCILED_NO_AUTHORITY", expectedRevision)
+            }
+        } finally { clear.fill(0) }
+    }
+
+    private fun completionQuery(
+        b: QuarantinedWorkDraft, project: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt, attemptId: String, wire: String
+    ): CompletionQuery {
+        val scope = envelope.scope.mapping
+        val identity = scope.identity
+        require(b.workType == RecordWorkType.AMENDMENT && identity.projectId == project &&
+            identity.workId == b.workId && identity.sourceSubmissionId == b.sourceSubmissionId &&
+            identity.targetFormVersionId == b.targetFormVersionId && identity.sourceInstanceId == b.sourceInstanceId &&
+            receipt.grantId == identity.grantId && receipt.recommendationId == identity.recommendationId &&
+            ProtectedWireCommitment.uuid(attemptId) != "00000000-0000-0000-0000-000000000000" &&
+            wire.matches(Regex("[0-9a-f]{64}")))
+        return CompletionQuery(project, scope.intendedActorId, b.workId, receipt, attemptId, wire,
+            ExplicitMappingAuthorizationVerifier.sha256(ExplicitMappingAuthorizationVerifier.canonicalBytes(envelope.scope)),
+            ExplicitMappingAuthorizationVerifier.sha256(java.util.Base64.getUrlDecoder().decode(envelope.signatureBase64Url)))
+    }
+
+    private fun completionMaterial(query: CompletionQuery, revision: String): ByteArray {
+        require(revision.matches(Regex("[0-9a-f]{64}")))
+        return frame(listOf("DC_EXPLICIT_COMPLETION_V1", query.serverProjectId, query.actorId,
+            query.workId, query.receipt.receiptId, query.receipt.grantId, query.receipt.recommendationId,
+            query.receipt.requestId, query.attemptId, query.wireCommitment, query.envelopeSha256,
+            query.signatureSha256, revision))
+    }
+
+    // Called under the monitor; retain receipt provenance even after expiry.
+    private fun requireCompletionProvenance(
+        b: QuarantinedWorkDraft, envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt, clear: ByteArray
+    ): File {
+        val record = fileOf(b)
+        val provenance = material(envelope, receipt)
+        try { require(matches(record, b, provenance)) } finally { provenance.fill(0) }
+        val area = ProtectedMultipartSubmission.submissionAttemptArea(root, b)
+        requireCompletionMarker(b, area, PENDING_COMPLETION, clear)
+        return area
+    }
+
+    private fun completionArea(b: QuarantinedWorkDraft): File {
+        fileOf(b) // validates local binding and scope
+        val base = root.canonicalFile
+        var dir = base
+        for (name in listOf("recordwork-committed", b.projectId, b.workId)) {
+            dir = File(dir, name)
+            require(!Files.isSymbolicLink(dir.toPath()) && dir.canonicalFile == dir.absoluteFile)
+            require(dir.isDirectory || dir.mkdir())
+        }
+        return ProtectedMultipartSubmission.submissionAttemptArea(root, b)
+    }
+
+    private fun completionAad(b: QuarantinedWorkDraft, name: String) =
+        frame(listOf("DC_EXPLICIT_COMPLETION_CIPHERTEXT_V1",
+            ExplicitMappingAuthorizationVerifier.sha256(aad(b)), name))
+
+    private fun requireCompletionMarker(b: QuarantinedWorkDraft, area: File, name: String, expected: ByteArray) {
+        val file = File(area, name)
+        require(file.isFile && !Files.isSymbolicLink(file.toPath()) && file.length() in 30..4096L)
+        val clear = cipher.open(file.readBytes(), completionAad(b, name))
+        try { require(MessageDigest.isEqual(clear, expected)) } finally { clear.fill(0) }
+    }
+
+    private fun writeCompletionMarker(b: QuarantinedWorkDraft, area: File, name: String, clear: ByteArray) {
+        val file = File(area, name)
+        require(!Files.isSymbolicLink(file.toPath()))
+        val sealed = cipher.seal(clear, completionAad(b, name))
+        require(sealed.size in 30..4096 && file.createNewFile())
+        // A partial marker is deliberately left blocking, never replaced.
+        FileOutputStream(file).use { it.write(sealed); it.fd.sync() }
+        requireCompletionMarker(b, area, name, clear)
+    }
+
     // Called under the shared process-local monitor.
     private fun readWorkingSnapshot(
         binding: QuarantinedWorkDraft,
@@ -694,6 +835,8 @@ internal class ProtectedExplicitReceiptStore(
     }.toByteArray()
 
     companion object {
+        private const val PENDING_COMPLETION = "protected-explicit-pending.aesgcm"
+        private const val COMPLETED_COMPLETION = "protected-explicit-completed.aesgcm"
         private const val MAX_CIPHER = 2048
         private const val MAX_CHECKPOINT = 2_100_000
         private const val VERIFIED_DELIVERY = "VERIFIED_RESTRICTED_DELIVERY_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT"

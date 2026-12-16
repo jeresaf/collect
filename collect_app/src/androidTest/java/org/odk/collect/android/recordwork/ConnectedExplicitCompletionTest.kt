@@ -107,5 +107,99 @@ class ConnectedExplicitCompletionTest {
         }
         assertTrue(reopened.inspectSyntheticExplicitCompletion(binding, query()))
         assertTrue(reopened.inspectSyntheticExplicitCompletion(binding, query()))
+
+        // Stage a distinct synthetic device-native working copy with the
+        // real signed fixture and Android Keystore. It deliberately has a
+        // different reserved instance from the committed backend fixture.
+        // A successful generic completion response must not be substituted
+        // for verification of this different exact native package.
+        org.javarosa.model.xform.XFormsModule().registerModule()
+        val verifier = ExplicitMappingAuthorizationVerifier
+        val identity = ExplicitMappingAuthorizationVerifier.Identity(
+            f.getString("grant"), project, work, f.getString("recommendation"),
+            binding.sourceSubmissionId, binding.targetFormVersionId, f.getString("reviewer"),
+            f.getString("signer"), binding.sourceInstanceId, binding.sourceXmlSha256,
+            requireNotNull(binding.sourceXFormSha256), binding.targetXFormSha256,
+            f.getString("recommendationSha256"), f.getString("signingKeyId"),
+            f.getLong("issuedAt"), f.getLong("notBefore"), f.getLong("expiresAt"))
+        val path = "/data/name"
+        val manifest = ExplicitMappingManifest(work, binding.sourceSubmissionId, binding.targetFormVersionId,
+            identity.sourceXFormSha256, identity.targetXFormSha256,
+            listOf(ExplicitFieldRule(path, path, ExplicitScalarType.TEXT)))
+        val scope = ExplicitMappingAuthorizationVerifier.ConsentBoundScope(
+            ExplicitMappingAuthorizationVerifier.Scope(identity, manifest, f.getString("actor"),
+                f.getString("endorsementSha256"), f.getString("consentEvidenceSha256"), f.getLong("consentExpiresAt")),
+            ExplicitMappingAuthorizationVerifier.ConsentBinding(f.getString("subjectReferenceSha256"),
+                f.getString("verificationEvidenceSha256"), f.getString("verifierReference"),
+                f.getLong("verifiedAt"), f.getLong("verifiedExpiresAt")))
+        val envelope = ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope(scope, f.getString("signature"))
+        val expected = ExplicitMappingAuthorizationVerifier.Expected(q.getString("envelopeSha256"),
+            f.getString("actor"), identity.signingKeyId)
+        val key = requireNotNull(verifier.importPublicKey(Base64.getDecoder().decode(f.getString("publicKey"))))
+        val clock = identity.notBefore
+        val veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> false }
+        assertEquals(expected.canonicalSha256, verifier.sha256(verifier.canonicalBytes(scope)))
+        assertEquals(q.getString("signatureSha256"),
+            verifier.sha256(Base64.getUrlDecoder().decode(envelope.signatureBase64Url)))
+        val root = java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir,
+            "u06-connected-native-" + work)
+        assertTrue(root.mkdir())
+        try {
+            val plan = HistoricalMappingPlan(workId = work, sourceSubmissionId = binding.sourceSubmissionId,
+                targetFormVersionId = binding.targetFormVersionId, workType = RecordWorkType.AMENDMENT,
+                sourceXFormSha256 = identity.sourceXFormSha256, targetXFormSha256 = identity.targetXFormSha256,
+                sourceFormId = "m2_http_form", sourceVersion = "1", targetFormId = "m2_http_form", targetVersion = "2",
+                candidates = listOf(TargetFieldCandidate(path, path, emptySet(), true)),
+                removedSourcePaths = emptySet(), globalRisks = emptySet())
+            val review = MappingReviewSnapshot(work, identity.sourceXFormSha256, identity.targetXFormSha256,
+                mapOf(path to MappingDecision.REENTER), true)
+            val prepared = PreparedRecordPreview(workId = work, sourceSubmissionId = binding.sourceSubmissionId,
+                targetFormVersionId = binding.targetFormVersionId, targetFormId = "m2_http_form",
+                targetFormVersion = "2", type = RecordWorkType.AMENDMENT, mappingApprovalRequired = true,
+                assessment = CrossVersionAssessment(work, binding.sourceSubmissionId, binding.targetFormVersionId,
+                    RecordWorkType.AMENDMENT, binding.sourceXmlSha256, identity.targetXFormSha256,
+                    "1", "2", 1, 1, 0, emptyList(), setOf(MappingIssue.JAVAROSA_EVALUATION_REQUIRED)),
+                mappingPlan = plan, nativeStaging = NativeStagingEvidence(work, binding.sourceSubmissionId,
+                    binding.targetFormVersionId, RecordWorkType.AMENDMENT, identity.sourceXFormSha256,
+                    identity.targetXFormSha256, true, true, 1, true),
+                sourceInstanceId = binding.sourceInstanceId, visitKey = null)
+            val proof = ReviewedTransferEvidence(work, binding.sourceSubmissionId, binding.targetFormVersionId,
+                RecordWorkType.AMENDMENT, binding.sourceInstanceId, binding.sourceXmlSha256,
+                identity.sourceXFormSha256, identity.targetXFormSha256, 1, 0, 1, 0)
+            val local = QuarantinedWorkDraftVault(root).stage(project, binding.actorContextSha256, prepared, review, proof)
+            assertTrue(local.reservedInstanceId != binding.reservedInstanceId)
+            fun store() = ProtectedExplicitReceiptStore(root, AndroidKeyStorePrivateDraftCipher())
+            val xml = f.getString("targetXForm")
+            val commitment = f.getString("deliveryCommitment")
+            // Fixed synthetic test input, not exported source answers.
+            val original = mapOf(path to "M3D4B2B NONDISCLOSABLE TEST ANSWER")
+            val edited = mapOf(path to "synthetic edited answer")
+            store().record(local, project, envelope, receipt, receipt, expected, key, clock, veto)
+            store().checkpoint(local, project, envelope, receipt, receipt, expected, key, clock,
+                veto, xml, original, commitment)
+            val revision = requireNotNull(store().rehearseWorkingSave(local, project, envelope, receipt,
+                receipt, expected, key, clock, veto, xml, commitment, null, original, edited).workingRevision)
+            val native = requireNotNull(ExplicitMappingNativeSerializationProbe.inspect(xml, scope, edited, local))
+            val localWire = ProtectedWireCommitment.compute(project, scope.mapping.intendedActorId, work,
+                local.sourceSubmissionId, local.targetFormVersionId, q.getString("attemptId"),
+                local.reservedInstanceId, local.workType, native)
+            assertTrue(localWire != q.getString("wireSha256"))
+            store().rehearsePendingCompletion(local, project, envelope, receipt, receipt, expected, key,
+                clock, veto, xml, commitment, revision, q.getString("attemptId"), localWire)
+            val area = java.io.File(root, "recordwork-committed/$project/$work")
+            val pending = java.io.File(area, "protected-explicit-pending.aesgcm")
+            val completed = java.io.File(area, "protected-explicit-completed.aesgcm")
+            val before = pending.readBytes()
+            try {
+                store().rehearseSyntheticHttpsCompletionRecovery(local, project, envelope, receipt,
+                    revision, q.getString("attemptId"), localWire, reopened)
+                fail("Different native package must not recover committed evidence")
+            } catch (e: ProtectedAttemptHttpException) { assertEquals(409, e.code) }
+            assertTrue(before.contentEquals(pending.readBytes()))
+            assertTrue(!completed.exists())
+            assertTrue(ProtectedSubmissionAttemptGuard.hasAttempt(root, local))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

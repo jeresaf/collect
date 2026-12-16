@@ -268,7 +268,23 @@ class ProtectedTypedReviewStoreTest {
         assertFalse(workingFile.exists())
         rejects { workingSave(null, answers, mapOf(path to "invalid integer")) }
         assertFalse(workingFile.exists())
-        val savedEdit = workingSave(null, answers, edited)
+        fun admission(veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
+            provenance().rehearseEditorAdmission(b, id(2), envelope, receipt, receipt, expected,
+                keys.public, 1790000002, veto, xml, commitment)
+        fun edit(revision: String?, field: String = path, value: String = "43",
+                 veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
+            provenance().rehearseEditorFieldSave(b, id(2), envelope, receipt, receipt, expected,
+                keys.public, 1790000002, veto, xml, commitment, revision, field, value)
+        val initialAdmission = admission()
+        org.junit.Assert.assertNull(initialAdmission.workingRevision)
+        assertEquals(listOf(path), initialAdmission.editablePaths)
+        assertFalse(initialAdmission.canOpenEditor)
+        assertFalse(initialAdmission.canUpload)
+        rejects { edit(null, "/data/meta/instanceID") }
+        rejects { edit(null, value = "invalid integer") }
+        rejects { edit(null, veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
+        assertFalse(workingFile.exists())
+        val savedEdit = edit(null)
         val firstRevision = requireNotNull(savedEdit.workingRevision)
         assertFalse(savedEdit.canOpenEditor)
         assertFalse(savedEdit.canUpload)
@@ -279,7 +295,9 @@ class ProtectedTypedReviewStoreTest {
         assertTrue(savedCiphertext.contentEquals(workingFile.readBytes()))
         assertEquals(savedEdit, workingSave(firstRevision, edited, edited))
         assertTrue(savedCiphertext.contentEquals(workingFile.readBytes()))
-        val secondRevision = requireNotNull(workingSave(firstRevision, edited, secondEdit).workingRevision)
+        assertEquals(firstRevision, admission().workingRevision)
+        rejects { edit(null, value = "44") }
+        val secondRevision = requireNotNull(edit(firstRevision, value = "44").workingRevision)
         val thirdRevision = requireNotNull(workingSave(secondRevision, secondEdit, edited).workingRevision)
         assertFalse(firstRevision == thirdRevision)
         // Values have returned to the first saved edit, but that stale revision cannot save.
@@ -326,12 +344,16 @@ class ProtectedTypedReviewStoreTest {
         val attempt = File(area, "protected-attempt-request.aesgcm")
         assertTrue(attempt.createNewFile())
         rejects { recoverRevision() }
+        rejects { admission() }
+        rejects { edit(currentRevision) }
         rejects { workingSave(currentRevision, secondEdit, answers) }
         rejects { recoverWire() }
         assertTrue(attempt.delete())
         val changedWorking = workingFile.readBytes()
         changedWorking[changedWorking.lastIndex] = (changedWorking.last().toInt() xor 1).toByte()
         workingFile.writeBytes(changedWorking)
+        rejects { admission() }
+        rejects { edit(currentRevision) }
         rejects { recoverRevision() }
         rejects { recoverWire() }
         rejects { workingSave(currentRevision, secondEdit, answers) }

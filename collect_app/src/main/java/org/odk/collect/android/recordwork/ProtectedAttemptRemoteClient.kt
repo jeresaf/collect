@@ -80,13 +80,17 @@ internal class ProtectedAttemptRemoteClient(
 ) {
     private data class Account(val base: String, val username: String, val password: String)
 
-    private fun account(b: QuarantinedWorkDraft): Account {
+    private fun account(b: QuarantinedWorkDraft, explicitCompletion: Boolean = false): Account {
         val values = settings.getUnprotectedSettings(b.projectId)
         val base = values.getString(ProjectKeys.KEY_SERVER_URL).orEmpty()
         val paths = RecordWorkApiPaths.fromProjectUrl(base)
         val user = values.getString(ProjectKeys.KEY_USERNAME).orEmpty()
         val password = values.getString(ProjectKeys.KEY_PASSWORD).orEmpty()
-        require(ProtectedReentryWork.eligible(b) && user.isNotBlank() && password.isNotBlank() &&
+        val eligible = if (explicitCompletion) {
+            b.workType == RecordWorkType.AMENDMENT && b.requiresDeprecatedId && b.visitKey == null &&
+                b.sourceXFormSha256 != null && b.reservedInstanceId != b.sourceInstanceId
+        } else ProtectedReentryWork.eligible(b)
+        require(eligible && user.isNotBlank() && password.isNotBlank() &&
             user.none { it == ':' || it.isISOControl() } && password.none { it.isISOControl() } &&
             QuarantinedWorkDraftVault.sha256(b.projectId + "\n" + paths.records() + "\n" + user) ==
             b.actorContextSha256)
@@ -110,8 +114,38 @@ internal class ProtectedAttemptRemoteClient(
     internal fun status(b: QuarantinedWorkDraft, attemptId: String): RemoteProtectedAttemptStatus =
         RemoteProtectedAttemptStatus.parse(call(b, { it.protectedAttempt(b.workId, attemptId) }, null))
 
-    private fun call(b: QuarantinedWorkDraft, endpoint: (RecordWorkApiPaths) -> String, body: JSONObject?): JSONObject {
-        val before = account(b)
+    /** Synthetic completion contract only; the server route exists solely
+     * on the disposable test classpath. No fallback to ordinary status,
+     * no submission bytes and no production UI caller. */
+    internal fun inspectSyntheticExplicitCompletion(
+        b: QuarantinedWorkDraft, query: ProtectedExplicitReceiptStore.CompletionQuery
+    ): Boolean {
+        val before = account(b, explicitCompletion = true)
+        val paths = RecordWorkApiPaths.fromProjectUrl(before.base)
+        require(query.serverProjectId == ProtectedWireCommitment.uuid(paths.serverProjectId()) &&
+            query.workId == b.workId)
+        val request = JSONObject()
+            .put("receiptId", ProtectedWireCommitment.uuid(query.receipt.receiptId))
+            .put("requestId", ProtectedWireCommitment.uuid(query.receipt.requestId))
+            .put("attemptId", ProtectedWireCommitment.uuid(query.attemptId))
+        for ((key, value) in listOf("wireSha256" to query.wireCommitment,
+            "envelopeSha256" to query.envelopeSha256, "signatureSha256" to query.signatureSha256)) {
+            require(value.matches(Regex("[0-9a-f]{64}")))
+            request.put(key, value)
+        }
+        val result = call(b, {
+            val submission = it.submission()
+            require(submission.endsWith("/submission") && it.serverProjectId() == query.serverProjectId)
+            submission.removeSuffix("/submission") + "/u06-synthetic-completion/" +
+                ProtectedWireCommitment.uuid(b.workId)
+        }, request, explicitCompletion = true)
+        require(account(b, explicitCompletion = true) == before)
+        return verifiesExplicitCompletion(result)
+    }
+
+    private fun call(b: QuarantinedWorkDraft, endpoint: (RecordWorkApiPaths) -> String, body: JSONObject?,
+        explicitCompletion: Boolean = false): JSONObject {
+        val before = account(b, explicitCompletion)
         val url = endpoint(RecordWorkApiPaths.fromProjectUrl(before.base))
         val connection = openConnection(URL(url))
         try {
@@ -146,17 +180,26 @@ internal class ProtectedAttemptRemoteClient(
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    require(output.size() + count <= 1_048_576)
+                    require(output.size() + count <= if (explicitCompletion) 4096 else 1_048_576)
                     output.write(buffer, 0, count)
                 }
             }
             val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString()
             val tokener = JSONTokener(text)
             val result = tokener.nextValue() as JSONObject
-            require(tokener.nextClean() == '\u0000' && account(b) == before)
+            require(tokener.nextClean() == '\u0000' && account(b, explicitCompletion) == before)
             return result
         } finally {
             connection.disconnect()
+        }
+    }
+
+    companion object {
+        internal fun verifiesExplicitCompletion(result: JSONObject): Boolean {
+            require(result.keys().asSequence().toSet() ==
+                setOf("state", "canSubmit", "canReadHistoricalAnswers"))
+            require(result.get("canSubmit") == false && result.get("canReadHistoricalAnswers") == false)
+            return result.get("state") == "MOBILE_V2_COMPLETION_EVIDENCE_ONLY_NO_AUTHORITY"
         }
     }
 }

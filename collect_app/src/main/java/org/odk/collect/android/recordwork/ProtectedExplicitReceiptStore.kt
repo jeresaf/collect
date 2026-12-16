@@ -240,6 +240,93 @@ internal class ProtectedExplicitReceiptStore(
             else "RECOVERED_EXPLICIT_VALUES_NO_AUTHORITY")
     }
 
+    /** Metadata-only disposable editor admission. No answers, native model,
+     * ordinary editor intent or operational permission leave this boundary. */
+    data class EditorEvidence(val workingRevision: String?, val editablePaths: List<String>) {
+        val canOpenEditor: Boolean get() = false
+        val canUpload: Boolean get() = false
+    }
+
+    fun rehearseEditorAdmission(
+        binding: QuarantinedWorkDraft,
+        serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?,
+        nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String,
+        expectedCommitment: String
+    ): EditorEvidence {
+        requireNotNull(recoverCheckpoint(binding, serverProjectId, envelope, receipt,
+            expectedReceipt, expected, trustedKey, nowEpochSecond, veto,
+            targetXForm, expectedCommitment, true))
+        fun current() = readEditorSnapshot(binding, envelope, receipt, expectedCommitment)
+        val snapshot = synchronized(ProtectedDraftComponentLock.monitor) { current() }
+        require(ExplicitMappingNativeSerializationProbe.accepts(targetXForm, envelope.scope, snapshot.second, binding))
+        verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto)
+        synchronized(ProtectedDraftComponentLock.monitor) {
+            require(current() == snapshot) { "Working copy changed during admission" }
+        }
+        return EditorEvidence(snapshot.first, envelope.scope.mapping.manifest.rules.map { it.targetPath })
+    }
+
+    /** Single-field edit rehearsal. Only the exact reviewed path may be
+     * changed; derive previous values from authenticated local state and use
+     * the existing compare-and-save gate to detect concurrent edits. */
+    fun rehearseEditorFieldSave(
+        binding: QuarantinedWorkDraft,
+        serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?,
+        nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String,
+        expectedCommitment: String,
+        expectedRevision: String?,
+        path: String,
+        value: String
+    ): Evidence {
+        require(envelope.scope.mapping.manifest.rules.any { it.targetPath == path })
+        val admitted = rehearseEditorAdmission(binding, serverProjectId, envelope, receipt,
+            expectedReceipt, expected, trustedKey, nowEpochSecond, veto, targetXForm, expectedCommitment)
+        require(admitted.workingRevision == expectedRevision)
+        val snapshot = synchronized(ProtectedDraftComponentLock.monitor) {
+            readEditorSnapshot(binding, envelope, receipt, expectedCommitment)
+        }
+        require(snapshot.first == expectedRevision)
+        return rehearseWorkingSave(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto, targetXForm, expectedCommitment,
+            expectedRevision, snapshot.second, snapshot.second + (path to value))
+    }
+
+    // Under the shared lock: only initial admission may use the immutable
+    // baseline when no working file exists. A corrupt working file never falls back.
+    private fun readEditorSnapshot(
+        binding: QuarantinedWorkDraft,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedCommitment: String
+    ): Pair<String?, Map<String, String>> {
+        ProtectedSubmissionAttemptGuard.requireEditable(root, binding)
+        val baseline = checkpointFile(binding, envelope, receipt)
+        val working = File(baseline.parentFile, "explicit-v2-working.aesgcm")
+        require(!Files.isSymbolicLink(working.toPath()))
+        if (working.exists()) return readWorkingSnapshot(binding, envelope, receipt, expectedCommitment)
+        val clear = openCheckpoint(baseline, checkpointAad(binding, envelope, receipt, expectedCommitment))
+        try {
+            val values = unpackAnswers(envelope, clear)
+            require(ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, values) == expectedCommitment)
+            return null to values
+        } finally { clear.fill(0) }
+    }
+
     /**
      * Synthetic working-copy save/recovery rehearsal. The imported checkpoint
      * is immutable; only a separate encrypted working copy can change.

@@ -14,6 +14,8 @@ import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
 import org.odk.collect.shared.settings.Settings
 import java.net.URL
+import java.io.File
+import java.security.MessageDigest
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.util.Base64
@@ -27,8 +29,12 @@ import javax.net.ssl.TrustManagerFactory
 class ConnectedExplicitCompletionTest {
     @Test
     fun realHttpsRecoversCommittedEvidenceAndRejectsWrongWireAndAccount() {
-        val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val f = JSONObject(assets.open("u06_completion_fixture.json").bufferedReader().use { it.readText() })
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val assets = instrumentation.context.assets
+        val fixtureFile = File(instrumentation.targetContext.filesDir, "u06_completion_fixture.json")
+        require(fixtureFile.isFile && fixtureFile.length() in 1..8192)
+        val f = JSONObject(fixtureFile.readText())
+        require(fixtureFile.delete() && f.getBoolean("deviceUpload"))
         val q = f.getJSONObject("query")
         val project = f.getString("project")
         val work = f.getString("work")
@@ -73,6 +79,55 @@ class ConnectedExplicitCompletionTest {
                     delayNextResponse = false
                 }
             }
+        }
+        // The real backend must still be READY: completion is unavailable
+        // until this device submits the exact synthetic XML package.
+        try {
+            client.inspectSyntheticExplicitCompletion(binding, query())
+            fail("Unsubmitted work must not recover completion")
+        } catch (e: ProtectedAttemptHttpException) { assertEquals(409, e.code) }
+
+        // Independently reconstruct the fixed synthetic fixture. The bridge
+        // contains metadata and digests only, never historical answer values.
+        val xml = "<data id=\"m2_http_form\" version=\"2\"><meta><instanceID>" +
+            f.getString("instance") + "</instanceID><deprecatedID>" +
+            f.getString("sourceInstance") + "</deprecatedID></meta>" +
+            "<name>synthetic edited answer</name><followUpNote></followUpNote></data>"
+        val xmlBytes = xml.toByteArray(Charsets.UTF_8)
+        val xmlDigest = MessageDigest.getInstance("SHA-256").digest(xmlBytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        assertEquals(f.getString("xmlSha256"), xmlDigest)
+        val boundary = "u06SyntheticAndroidBoundary"
+        val multipart = ("--$boundary\r\nContent-Disposition: form-data; " +
+            "name=\"xml_submission_file\"; filename=\"submission.xml\"\r\n" +
+            "Content-Type: text/xml\r\n\r\n" + xml + "\r\n--$boundary--\r\n")
+            .toByteArray(Charsets.UTF_8)
+        val upload = URL("$base/u06-synthetic-acceptance/$work").openConnection() as HttpsURLConnection
+        try {
+            upload.sslSocketFactory = tls.socketFactory
+            upload.instanceFollowRedirects = false
+            upload.useCaches = false
+            upload.connectTimeout = 20_000
+            upload.readTimeout = 20_000
+            upload.requestMethod = "POST"
+            upload.doOutput = true
+            upload.setRequestProperty("Authorization", "Basic " + f.getString("syntheticBasic"))
+            upload.setRequestProperty("X-DataCollector-Attempt-Id", q.getString("attemptId"))
+            upload.setRequestProperty("X-U06-Synthetic-Receipt-Id", receipt.receiptId)
+            upload.setRequestProperty("X-U06-Synthetic-Delay-Acceptance", "once")
+            upload.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            upload.setFixedLengthStreamingMode(multipart.size)
+            upload.outputStream.use { it.write(multipart) }
+            try {
+                upload.responseCode
+                fail("Committed amendment acknowledgement must time out")
+            } catch (_: java.net.SocketTimeoutException) {
+                // No retry or fallback: independently inspect completion.
+            }
+        } finally {
+            upload.disconnect()
+            multipart.fill(0)
+            xmlBytes.fill(0)
         }
         assertTrue(client.inspectSyntheticExplicitCompletion(binding, query()))
         assertTrue(client.inspectSyntheticExplicitCompletion(binding, query()))

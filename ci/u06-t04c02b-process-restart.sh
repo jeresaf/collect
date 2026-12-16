@@ -142,7 +142,61 @@ run_one() {
   fi
   echo "Android instrumentation phase ${method}: PASS"
 }
-if [[ -f /tmp/u06-completion-bridge/fixture.json ]]; then
+if [[ -d completion-backend/backend ]]; then
+  # Create the signed READY fixture only after the APKs have been installed.
+  # Keep the original short grant lifetime; never mint a long-lived test grant.
+  test "$(git -C completion-backend rev-parse HEAD)" = "$U08_BACKEND_SHA"
+  (
+    umask 077
+    mkdir /tmp/u06-completion-bridge
+    cd completion-backend/backend
+    set +e
+    mvn -B -ntp -Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement \
+      -Du06.synthetic.device.bridge=/tmp/u06-completion-bridge -Du06.synthetic.device.upload=true test \
+      > /tmp/u06-completion-bridge/backend.log 2>&1
+    printf '%s\n' "$?" > /tmp/u06-completion-bridge/backend.exit
+  ) </dev/null >/dev/null 2>&1 &
+  for attempt in $(seq 1 300); do
+    if test -s /tmp/u06-completion-bridge/fixture.json; then break; fi
+    if test -f /tmp/u06-completion-bridge/backend.exit; then
+      echo "::error::Synthetic pending fixture exited before device qualification"
+      exit 1
+    fi
+    sleep 2
+  done
+  test -s /tmp/u06-completion-bridge/fixture.json
+  echo "U06_PENDING_AMENDMENT_FIXTURE_READY"
+  # Only route the exact two disposable endpoints; do not change normal TLS
+  # handling or route any other application traffic to the test server.
+  python3 - <<'PY'
+import json, uuid
+from pathlib import Path
+f = json.loads(Path('/tmp/u06-completion-bridge/fixture.json').read_text())
+port = f['port']
+assert type(port) is int and 1024 <= port <= 65535
+assert f['deviceUpload'] is True
+assert f['project'] == '00000000-0000-0000-0000-000000000099'
+assert str(uuid.UUID(f['work'])) == f['work']
+p = Path('/tmp/u06-t04a-tls/nginx.conf')
+s = p.read_text()
+marker = 'location / {'
+assert s.count(marker) == 1
+routes = ''.join(f'''location = /v1/projects/{f["project"]}/u06-synthetic-{route}/{f["work"]} {{
+        proxy_pass http://127.0.0.1:{port};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+      }}
+      ''' for route in ('acceptance', 'completion'))
+p.write_text(s.replace(marker, routes + marker))
+PY
+  docker exec u06-t04a-tls nginx -t
+  docker exec u06-t04a-tls nginx -s reload
+  # Test-only private app file; no synthetic credentials in a command line,
+  # release asset, log or artifact. Instrumentation consumes and deletes it.
+  adb shell run-as "$APP_ID" mkdir -p files
+  adb shell -T "run-as $APP_ID sh -c 'umask 077; cat > files/u06_completion_fixture.json'" \
+    < /tmp/u06-completion-bridge/fixture.json
+  adb shell run-as "$APP_ID" test -s files/u06_completion_fixture.json
   run_one realHttpsRecoversCommittedEvidenceAndRejectsWrongWireAndAccount \
     org.odk.collect.android.recordwork.ConnectedExplicitCompletionTest
   touch /tmp/u06-completion-bridge/device.passed

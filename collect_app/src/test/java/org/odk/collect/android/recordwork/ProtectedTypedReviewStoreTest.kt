@@ -407,6 +407,61 @@ class ProtectedTypedReviewStoreTest {
         rejects { reconcile(attempt = id(22)) }
         rejects { reconcile(digest = wire(edited)) }
         assertFalse(completedFile.exists())
+        val pendingCiphertext = pendingFile.readBytes()
+        // Recovery must fail before contacting an oracle if either retained
+        // ciphertext differs from the exact pending revision.
+        fun changed(bytes: ByteArray) = bytes.copyOf().also {
+            it[it.lastIndex] = (it.last().toInt() xor 1).toByte()
+        }
+        fun deniedBeforeOracle() {
+            var contacted = false
+            rejects {
+                provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
+                    currentRevision, attemptId, wire(secondEdit)) {
+                    contacted = true
+                    true
+                }
+            }
+            assertFalse(contacted)
+            assertFalse(completedFile.exists())
+            assertTrue(pendingCiphertext.contentEquals(pendingFile.readBytes()))
+        }
+        workingFile.writeBytes(changed(intactWorking))
+        deniedBeforeOracle()
+        workingFile.writeBytes(intactWorking)
+        checkpointFile.writeBytes(changed(originalCiphertext))
+        deniedBeforeOracle()
+        checkpointFile.writeBytes(originalCiphertext)
+        assertTrue(workingFile.delete())
+        deniedBeforeOracle()
+        workingFile.writeBytes(intactWorking)
+
+        // A response loss or a change while the oracle is executing must
+        // never publish completion or clear the immutable pending latch.
+        rejects {
+            provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
+                currentRevision, attemptId, wire(secondEdit)) {
+                throw java.net.SocketTimeoutException("synthetic response loss")
+            }
+        }
+        assertFalse(completedFile.exists())
+        for ((retainedFile, original) in listOf(
+            workingFile to intactWorking, checkpointFile to originalCiphertext
+        )) {
+            var contacted = false
+            rejects {
+                provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
+                    currentRevision, attemptId, wire(secondEdit)) {
+                    contacted = true
+                    retainedFile.writeBytes(changed(original))
+                    true
+                }
+            }
+            assertTrue(contacted)
+            assertFalse(completedFile.exists())
+            assertTrue(pendingCiphertext.contentEquals(pendingFile.readBytes()))
+            retainedFile.writeBytes(original)
+        }
         val reconciled = reconcile()
         assertEquals("EXPLICIT_COMPLETION_RECONCILED_NO_AUTHORITY", reconciled.state)
         assertFalse(reconciled.canOpenEditor)

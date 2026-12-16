@@ -529,7 +529,7 @@ internal class ProtectedExplicitReceiptStore(
             require(readWorkingSnapshot(binding, envelope, receipt, expectedCommitment).first == expectedRevision)
             val area = completionArea(binding)
             require(!ProtectedSubmissionAttemptGuard.hasAttempt(root, binding))
-            val clear = completionMaterial(query, expectedRevision)
+            val clear = completionMaterial(binding, envelope, receipt, query, expectedRevision)
             try {
                 writeCompletionMarker(binding, area, PENDING_COMPLETION, clear)
             } finally { clear.fill(0) }
@@ -561,7 +561,9 @@ internal class ProtectedExplicitReceiptStore(
         independentlyVerifiedCompletion: (CompletionQuery) -> Boolean
     ): Evidence {
         val query = completionQuery(binding, serverProjectId, envelope, receipt, attemptId, expectedWireCommitment)
-        val clear = completionMaterial(query, expectedRevision)
+        val clear = synchronized(ProtectedDraftComponentLock.monitor) {
+            completionMaterial(binding, envelope, receipt, query, expectedRevision)
+        }
         try {
             synchronized(ProtectedDraftComponentLock.monitor) {
                 requireCompletionProvenance(binding, envelope, receipt, clear)
@@ -569,6 +571,10 @@ internal class ProtectedExplicitReceiptStore(
             // No network-capable callback is invoked under the draft lock.
             require(independentlyVerifiedCompletion(query)) { "Verified completion unavailable" }
             return synchronized(ProtectedDraftComponentLock.monitor) {
+                // The network call runs outside the lock. Recheck both retained
+                // ciphertexts before publishing any local completion.
+                val current = completionMaterial(binding, envelope, receipt, query, expectedRevision)
+                try { require(MessageDigest.isEqual(current, clear)) } finally { current.fill(0) }
                 val area = requireCompletionProvenance(binding, envelope, receipt, clear)
                 val completed = File(area, COMPLETED_COMPLETION)
                 require(!Files.isSymbolicLink(completed.toPath()))
@@ -597,12 +603,33 @@ internal class ProtectedExplicitReceiptStore(
             ExplicitMappingAuthorizationVerifier.sha256(java.util.Base64.getUrlDecoder().decode(envelope.signatureBase64Url)))
     }
 
-    private fun completionMaterial(query: CompletionQuery, revision: String): ByteArray {
+    // Called under the component monitor. The pending latch commits to the
+    // exact retained baseline and working ciphertext, not just receipt metadata.
+    // This checks preservation, not current edit authorization. Never reopen the
+    // native editor or return any answer during historical completion recovery.
+    private fun completionMaterial(
+        binding: QuarantinedWorkDraft,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        query: CompletionQuery, revision: String
+    ): ByteArray {
         require(revision.matches(Regex("[0-9a-f]{64}")))
-        return frame(listOf("DC_EXPLICIT_COMPLETION_V1", query.serverProjectId, query.actorId,
+        val baseline = checkpointFile(binding, envelope, receipt)
+        val working = File(baseline.parentFile, "explicit-v2-working.aesgcm")
+        require(completionCiphertextDigest(working) == revision) { "Retained working revision differs" }
+        return frame(listOf("DC_EXPLICIT_COMPLETION_V2", query.serverProjectId, query.actorId,
             query.workId, query.receipt.receiptId, query.receipt.grantId, query.receipt.recommendationId,
             query.receipt.requestId, query.attemptId, query.wireCommitment, query.envelopeSha256,
-            query.signatureSha256, revision))
+            query.signatureSha256, revision, completionCiphertextDigest(baseline)))
+    }
+
+    private fun completionCiphertextDigest(file: File): String {
+        require(file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+            file.canonicalFile == file.absoluteFile &&
+            file.length() in 30..MAX_CHECKPOINT.toLong())
+        val bytes = file.readBytes()
+        require(bytes.size in 30..MAX_CHECKPOINT)
+        return ExplicitMappingAuthorizationVerifier.sha256(bytes)
     }
 
     // Called under the monitor; retain receipt provenance even after expiry.

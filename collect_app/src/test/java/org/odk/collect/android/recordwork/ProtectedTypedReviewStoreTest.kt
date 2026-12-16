@@ -349,6 +349,7 @@ class ProtectedTypedReviewStoreTest {
         rejects { workingSave(currentRevision, secondEdit, answers) }
         rejects { recoverWire() }
         assertTrue(attempt.delete())
+        val intactWorking = workingFile.readBytes()
         val changedWorking = workingFile.readBytes()
         changedWorking[changedWorking.lastIndex] = (changedWorking.last().toInt() xor 1).toByte()
         workingFile.writeBytes(changedWorking)
@@ -364,11 +365,66 @@ class ProtectedTypedReviewStoreTest {
         checkpointFile.writeBytes(tampered)
         rejects { recoverCheckpoint() }
         rejects { saveCheckpoint() }
+        val intactReceipt = file.readBytes()
         val bytes = file.readBytes()
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         file.writeBytes(bytes)
         rejects { recover() }
         rejects { record() }
+
+        // Restore only this disposable fixture after corruption testing.
+        file.writeBytes(intactReceipt)
+        checkpointFile.writeBytes(originalCiphertext)
+        workingFile.writeBytes(intactWorking)
+        fun pending(revision: String = currentRevision) = provenance().rehearsePendingCompletion(
+            b, id(2), envelope, receipt, receipt, expected, keys.public, 1790000002, allow,
+            xml, commitment, revision, attemptId, wire(secondEdit))
+        rejects { pending(secondRevision) }
+        val pendingEvidence = pending()
+        assertEquals("EXPLICIT_COMPLETION_PENDING_NO_AUTHORITY", pendingEvidence.state)
+        assertFalse(pendingEvidence.canUpload)
+        val pendingFile = File(area, "protected-explicit-pending.aesgcm")
+        val completedFile = File(area, "protected-explicit-completed.aesgcm")
+        assertTrue(pendingFile.isFile)
+        assertTrue(ProtectedSubmissionAttemptGuard.hasAttempt(disk.root, b))
+        assertTrue(ProtectedSubmissionAttemptGuard.hasBoundAttempt(disk.root, b))
+        rejects { admission() }
+        rejects { edit(currentRevision) }
+        rejects { pending() }
+        fun reconcile(revision: String = currentRevision, attempt: String = attemptId,
+                      digest: String = wire(secondEdit), response: Boolean = true) =
+            provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt, revision, attempt, digest) { query ->
+                assertEquals(id(2), query.serverProjectId)
+                assertEquals(mapping.intendedActorId, query.actorId)
+                assertEquals(work, query.workId)
+                assertEquals(receipt, query.receipt)
+                assertEquals(attemptId, query.attemptId)
+                assertEquals(wire(secondEdit), query.wireCommitment)
+                response
+            }
+        rejects { reconcile(response = false) }
+        rejects { reconcile(revision = secondRevision) }
+        rejects { reconcile(attempt = id(22)) }
+        rejects { reconcile(digest = wire(edited)) }
+        assertFalse(completedFile.exists())
+        val reconciled = reconcile()
+        assertEquals("EXPLICIT_COMPLETION_RECONCILED_NO_AUTHORITY", reconciled.state)
+        assertFalse(reconciled.canOpenEditor)
+        assertFalse(reconciled.canUpload)
+        val completedCiphertext = completedFile.readBytes()
+        assertEquals(reconciled, reconcile())
+        assertTrue(completedCiphertext.contentEquals(completedFile.readBytes()))
+        assertTrue(pendingFile.exists())
+        assertTrue(originalCiphertext.contentEquals(checkpointFile.readBytes()))
+        assertTrue(intactWorking.contentEquals(workingFile.readBytes()))
+        rejects { admission() }
+        rejects { reconcile(response = false) }
+        val corrupted = completedCiphertext.copyOf()
+        corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
+        completedFile.writeBytes(corrupted)
+        rejects { reconcile() }
+        assertTrue(corrupted.contentEquals(completedFile.readBytes()))
+        rejects { edit(currentRevision) }
     }
 
     private fun rejects(block: () -> Unit) {

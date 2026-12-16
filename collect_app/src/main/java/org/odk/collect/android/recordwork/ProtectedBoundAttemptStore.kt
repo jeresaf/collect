@@ -233,7 +233,8 @@ internal class ProtectedBoundAttemptStore(
         val area = area(b)
         // Do not upgrade an earlier V1 unbound transmission, even if its
         // contents happen to match. Bound receipts use a distinct journal.
-        for (name in listOf("submission-attempt.aesgcm", "submitted-receipt.aesgcm", ".submitted-receipt-write")) {
+        for (name in listOf("submission-attempt.aesgcm", "submitted-receipt.aesgcm", ".submitted-receipt-write",
+            "protected-explicit-pending.aesgcm", "protected-explicit-completed.aesgcm")) {
             val file = File(area, name)
             require(!file.exists() && !Files.isSymbolicLink(file.toPath()))
         }

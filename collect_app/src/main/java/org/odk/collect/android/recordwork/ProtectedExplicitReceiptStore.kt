@@ -537,7 +537,20 @@ internal class ProtectedExplicitReceiptStore(
         }
     }
 
-    /** No network client is wired. The oracle must independently confirm
+    /** Internal synthetic HTTP contract adapter. The production server does
+     * not expose this route; no UI or background caller is installed. */
+    internal fun rehearseSyntheticHttpsCompletionRecovery(
+        binding: QuarantinedWorkDraft, serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedRevision: String, attemptId: String, expectedWireCommitment: String,
+        client: ProtectedAttemptRemoteClient
+    ): Evidence = rehearseCompletionRecovery(binding, serverProjectId, envelope, receipt,
+        expectedRevision, attemptId, expectedWireCommitment) { query ->
+        client.inspectSyntheticExplicitCompletion(binding, query)
+    }
+
+    /** The oracle must independently confirm
      * the exact historical completion, not a READY state or fresh grant.
      * Reconciliation never clears the pending latch or deletes values. */
     fun rehearseCompletionRecovery(

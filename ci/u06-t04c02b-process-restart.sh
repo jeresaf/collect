@@ -193,6 +193,29 @@ build_with_rate_limit_retry /tmp/u06-ui-debug-install.log :collect_app:installDe
   tail -n 60 /tmp/u06-ui-debug-install.log
   exit 1
 }
+# The crash profiles and previous instrumentation leave device/window
+# state behind even after pm clear. Reset the Android runtime once before
+# the independent UI suite, without resetting PostgreSQL or skipping tests.
+# This is a disposable emulator; do not apply to a physical device.
+adb reboot
+timeout 180 adb wait-for-device
+boot_ready=false
+for attempt in $(seq 1 120); do
+  if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] &&
+     adb shell cmd package path "$APP_ID" 2>/dev/null | grep -q '^package:'; then
+    boot_ready=true
+    break
+  fi
+  sleep 2
+done
+if [[ "$boot_ready" != true ]]; then
+  echo "::error::Android runtime did not recover after UI isolation reboot"
+  exit 1
+fi
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 2147483647
+prepare_ui_device
+echo "U06_UI_ISOLATION_REBOOT_COMPLETE"
 # The existing AndroidTest APK remains installed. A clean app profile
 # avoids carrying stale authenticated context into first-launch UI tests.
 adb shell pm clear "$APP_ID" >/dev/null

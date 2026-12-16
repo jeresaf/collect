@@ -164,6 +164,30 @@ internal class ProtectedExplicitReceiptStore(
         }
     }
 
+    /** Synthetic binary delivery admission; receipt provenance must already
+     * be recorded. No endpoint, UI admission or upload authority is enabled. */
+    fun checkpointFrame(
+        binding: QuarantinedWorkDraft,
+        serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?,
+        nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String,
+        payload: ByteArray,
+        expectedCommitment: String
+    ): Evidence {
+        verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto)
+        val answers = ExplicitMappingRestrictedDeliveryVerifier.decodeFrame(
+            envelope, expectedReceipt, expectedCommitment, payload)
+        return checkpoint(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto, targetXForm, answers, expectedCommitment)
+    }
+
     fun recoverCheckpoint(
         binding: QuarantinedWorkDraft,
         serverProjectId: String,

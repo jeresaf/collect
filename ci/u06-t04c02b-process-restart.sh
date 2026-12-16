@@ -142,6 +142,11 @@ run_one() {
   fi
   echo "Android instrumentation phase ${method}: PASS"
 }
+if [[ -f /tmp/u06-completion-bridge/fixture.json ]]; then
+  run_one realHttpsRecoversCommittedEvidenceAndRejectsWrongWireAndAccount \
+    org.odk.collect.android.recordwork.ConnectedExplicitCompletionTest
+  touch /tmp/u06-completion-bridge/device.passed
+fi
 run_one phaseOneWriteOnlyEncryptedNoBackupCiphertext
 # An actual process stop, not reconstructing an object in the same JVM.
 adb shell am force-stop "$APP_ID"

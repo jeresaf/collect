@@ -219,6 +219,29 @@ do
   adb logcat -c
   adb shell am instrument -w -e class "${ui_class}#${method}" \
     "$instrumentation" >"$ui_output_file" 2>&1 || true
+  # One fresh-process recovery ONLY for the first, read-only historical UI
+  # test, and ONLY when the original failure proves launch lost window focus
+  # before the test body. Never retry a stateful test or an assertion failure.
+  if [[ "$method" == historicalRecordOffersIndependentVisitButNeverAmendment ]] &&
+     grep -Eq '^FAILURES|^INSTRUMENTATION_FAILED' "$ui_output_file"; then
+    startup_log="/tmp/u06-ui-startup-focus.txt"
+    adb logcat -d -v brief -s U06_UI_PHASE:I >"$startup_log" 2>&1 || true
+    if grep -q 'ESPRESSO_ORIGINAL_FAILURE .*RootViewWithoutFocusException' "$startup_log" &&
+       ! grep -q 'HISTORICAL_TEST_ENTER' "$startup_log" &&
+       ! grep -q 'HISTORICAL_TEST_ENTER' "$ui_output_file" &&
+       grep -q 'FirstLaunchPage.assertOnPage' "$ui_output_file"; then
+      echo "U06_PRE_BODY_FOCUS_RECOVERY: original launch failure retained; one fresh process"
+      cp "$ui_output_file" "/tmp/u06-ui-${method}-original.txt"
+      adb shell am force-stop "$APP_ID"
+      adb shell pm clear "$APP_ID" >/dev/null
+      prepare_ui_device
+      host_health first-launch-ui-recovery
+      adb logcat -c
+      adb shell am instrument -w -e class "${ui_class}#${method}" \
+        "$instrumentation" >"$ui_output_file" 2>&1 || true
+    fi
+    rm -f "$startup_log"
+  fi
   if ! grep -Eq '^OK \(1 test\)' "$ui_output_file" ||
      grep -Eq '^FAILURES|^INSTRUMENTATION_FAILED' "$ui_output_file"; then
     echo "::error::Isolated Android first-launch UI method FAILED: ${method}"

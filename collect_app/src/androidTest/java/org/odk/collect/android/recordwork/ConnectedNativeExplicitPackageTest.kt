@@ -41,6 +41,8 @@ class ConnectedNativeExplicitPackageTest {
     private val edited = "synthetic edited answer"
     private val verifier = ExplicitMappingAuthorizationVerifier
     private fun now() = Instant.now().epochSecond
+    // Fixed, non-sensitive stage names are the only extra runner diagnostics.
+    private var checkpointStage = "START"
     private fun file(name: String) = File(context.noBackupFilesDir, "u06_native_$name")
     private fun read(name: String, max: Long = 32_768L): JSONObject {
         val path = file(name)
@@ -225,17 +227,28 @@ class ConnectedNativeExplicitPackageTest {
         val answers = mapOf(namePath to baseline)
         assertEquals(delivery, ExplicitMappingRestrictedDeliveryVerifier.commitment(f.envelope, f.receipt, answers))
         assertFalse(s.record(b, project, f.envelope, f.receipt, f.receipt, f.expected, f.key, now(), f.veto).canUpload)
+        checkpointStage = "NATIVE_SCALAR"
+        requireNotNull(ExplicitMappingNativeScalarProbe.prepareDisposable(targetXForm, f.envelope.scope, answers, b))
+        checkpointStage = "NATIVE_SERIALIZATION"
+        requireNotNull(ExplicitMappingNativeSerializationProbe.inspect(targetXForm, f.envelope.scope, answers, b))
+        checkpointStage = "DELIVERY_FRAME"
         val frame = ExplicitMappingRestrictedDeliveryVerifier.wireFrame(f.envelope, f.receipt, answers)
         try {
+            assertEquals("VERIFIED_RESTRICTED_DELIVERY_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT",
+                ExplicitMappingRestrictedDeliveryVerifier.inspectFrame(f.envelope, f.receipt, delivery, frame,
+                    targetXForm, f.key, f.expected, now(), f.veto, b).state)
+            checkpointStage = "CHECKPOINT"
             assertFalse(s.checkpointFrame(b, project, f.envelope, f.receipt, f.receipt, f.expected, f.key,
                 now(), f.veto, targetXForm, frame, delivery).canUpload)
         } finally { frame.fill(0) }
+        checkpointStage = "EDIT"
         val edit = s.rehearseEditorFieldSave(b, project, f.envelope, f.receipt, f.receipt, f.expected, f.key,
             now(), f.veto, targetXForm, delivery, null, namePath, edited)
         assertFalse(edit.canUpload)
         val revision = requireNotNull(edit.workingRevision)
         assertEquals(revision, s.rehearseWorkingRecovery(b, project, f.envelope, f.receipt, f.receipt, f.expected,
             f.key, now(), f.veto, targetXForm, delivery).workingRevision)
+        checkpointStage = "INVENTORY"
         val inventory = requireNotNull(ExplicitMappingNativeSerializationProbe.inspect(targetXForm, f.envelope.scope,
             mapOf(namePath to edited), b))
         assertTrue(inventory.attachments.isEmpty())
@@ -340,7 +353,7 @@ class ConnectedNativeExplicitPackageTest {
             action()
         } catch (failure: Throwable) {
             val line = failure.stackTrace.firstOrNull { it.className.contains("ConnectedNativeExplicitPackageTest") }?.lineNumber ?: -1
-            throw AssertionError("U06_NATIVE_DEVICE_FAILURE phase=$name kind=${failure.javaClass.simpleName} line=$line", failure)
+            throw AssertionError("U06_NATIVE_DEVICE_FAILURE phase=$name kind=${failure.javaClass.simpleName} line=$line stage=$checkpointStage", failure)
         }
     }
 }

@@ -205,7 +205,7 @@ run_one() {
     grep -Eo 'U06_LOST_ACK_FAILURE phase=(SETUP|POST|REMOTE_COMMIT|ORACLE|UNCONFIRMED_UI|RECOVER|PRESERVE) line=-?[0-9]+' <<<"$output" | sort -u || true
     grep -Eo 'U08_BOUND_FAILURE kind=(AssertionError|IllegalArgumentException|IllegalStateException|IOException|SecurityException|OtherException) origin=[A-Za-z0-9_$]+:[A-Za-z0-9_$<>]+:-?[0-9]+ signal=(UNCLASSIFIED|U08_HTTP_STATUS [0-9]{3}|U08_RESPONSE_MEDIA_TYPE|U08_RESPONSE_CACHE_POLICY|U08_ATTEMPT_JSON_SHAPE|U08_STATUS_JSON_SHAPE)' <<<"$output" | sort -u || true
     grep -Eo 'U06_EXPLICIT_INGRESS_FAILURE phase=(FIXTURE|TLS|CONTINUE|PARTIAL|MARKER) kind=[A-Za-z0-9_]{1,64}' <<<"$output" | sort -u || true
-    grep -Eo 'U06_NATIVE_DEVICE_FAILURE phase=(STAGE|FREEZE|DISPATCH|RECOVERY) kind=[A-Za-z0-9_]{1,64} line=-?[0-9]+' <<<"$output" | sort -u || true
+    grep -Eo 'U06_NATIVE_DEVICE_FAILURE phase=(STAGE|FREEZE|DISPATCH|RECOVERY) kind=[A-Za-z0-9_]{1,64} line=-?[0-9]+ stage=(START|NATIVE_SCALAR|NATIVE_SERIALIZATION|DELIVERY_FRAME|CHECKPOINT|EDIT|INVENTORY)' <<<"$output" | sort -u || true
     exit 1
   fi
   echo "Android instrumentation phase ${method}: PASS"

@@ -167,10 +167,11 @@ class ProtectedTypedReviewStoreTest {
         val xml = """
             <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms">
               <h:head><h:title>Checkpoint fixture</h:title><model>
-                <instance><data id="household" version="2"><age/><defaulted>target default</defaulted><meta><instanceID/></meta></data></instance>
+                <instance><data id="household" version="2"><age/><defaulted>target default</defaulted><meta><instanceID/>${if (freezePackage) "<deprecatedID/>" else ""}</meta>${if (freezePackage) "<followUpNote/>" else ""}</data></instance>
                 <bind nodeset="/data/age" type="int"/>
                 <bind nodeset="/data/defaulted" type="string"/>
                 <bind nodeset="/data/meta/instanceID" type="string"/>
+                ${if (freezePackage) """<bind nodeset="/data/meta/deprecatedID" type="string"/><bind nodeset="/data/followUpNote" type="string"/>""" else ""}
               </model></h:head>
               <h:body><input ref="/data/age"><label>Age</label></input></h:body>
             </h:html>
@@ -228,6 +229,11 @@ class ProtectedTypedReviewStoreTest {
         assertEquals(b.reservedInstanceId, meta.getChild("instanceID", 0)?.value?.value)
         assertEquals(b.sourceInstanceId, meta.getChild("deprecatedID", 0)?.value?.value)
         assertEquals(42, native.mainInstance.root.getChild("age", 0)?.value?.value)
+        if (freezePackage) {
+            val note = requireNotNull(native.mainInstance.root.getChild("followUpNote", 0))
+            assertEquals(org.javarosa.core.model.Constants.DATATYPE_TEXT, note.dataType)
+            org.junit.Assert.assertNull(note.value)
+        }
         assertTrue(ExplicitMappingNativeSerializationProbe.accepts(xml, scope, answers, b))
         assertFalse(ExplicitMappingNativeSerializationProbe.accepts(xml, scope, answers, b.copy(targetVersion = "3")))
         org.junit.Assert.assertNull(ExplicitMappingNativeScalarProbe.prepareDisposable(

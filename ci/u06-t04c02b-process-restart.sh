@@ -198,6 +198,7 @@ run_one() {
     grep -Eo 'U06_LOST_ACK_FAILURE phase=(SETUP|POST|REMOTE_COMMIT|ORACLE|UNCONFIRMED_UI|RECOVER|PRESERVE) line=-?[0-9]+' <<<"$output" | sort -u || true
     grep -Eo 'U08_BOUND_FAILURE kind=(AssertionError|IllegalArgumentException|IllegalStateException|IOException|SecurityException|OtherException) origin=[A-Za-z0-9_$]+:[A-Za-z0-9_$<>]+:-?[0-9]+ signal=(UNCLASSIFIED|U08_HTTP_STATUS [0-9]{3}|U08_RESPONSE_MEDIA_TYPE|U08_RESPONSE_CACHE_POLICY|U08_ATTEMPT_JSON_SHAPE|U08_STATUS_JSON_SHAPE)' <<<"$output" | sort -u || true
     grep -Eo 'U06_EXPLICIT_INGRESS_FAILURE phase=(FIXTURE|TLS|CONTINUE|PARTIAL|MARKER) kind=[A-Za-z0-9_]{1,64}' <<<"$output" | sort -u || true
+    grep -Eo 'U06_NATIVE_DEVICE_FAILURE phase=(STAGE|FREEZE|DISPATCH|RECOVERY) kind=[A-Za-z0-9_]{1,64} line=-?[0-9]+' <<<"$output" | sort -u || true
     exit 1
   fi
   echo "Android instrumentation phase ${method}: PASS"
@@ -316,6 +317,103 @@ PY
   adb shell run-as "$APP_ID" test ! -e files/u06_partial_package.sha256
   echo "U06_EXPLICIT_BOUND_RETRY_AFTER_RESTART_PASS"
   touch /tmp/u06-completion-bridge/device.passed
+  # Preserve the previous independently-qualified interrupted-ingress case.
+  # Wait for its actual PostgreSQL assertions before starting the separate
+  # native-byte fixture in a fresh Testcontainers JVM/database.
+  for attempt in $(seq 1 120); do
+    if test -f /tmp/u06-completion-bridge/backend.exit; then break; fi
+    sleep 1
+  done
+  test "$(cat /tmp/u06-completion-bridge/backend.exit)" = 0
+  (
+    umask 077
+    mkdir /tmp/u06-native-completion-bridge
+    cd completion-backend/backend
+    set +e
+    mvn -s "$d/settings.xml" -Dmaven.repo.local="$d/repository" -o -C -B -ntp \
+      -Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement \
+      -Du06.synthetic.device.bridge=/tmp/u06-native-completion-bridge \
+      -Du06.synthetic.device.upload=true -Du06.synthetic.device.native=true test \
+      > /tmp/u06-native-completion-bridge/backend.log 2>&1
+    printf '%s\n' "$?" > /tmp/u06-native-completion-bridge/backend.exit
+  ) </dev/null >/dev/null 2>&1 &
+  native_bridge=/tmp/u06-native-completion-bridge
+  for attempt in $(seq 1 600); do
+    if test -s "$native_bridge/fixture.json"; then break; fi
+    if test -f "$native_bridge/backend.exit"; then
+      echo "::error::Native synthetic fixture exited before device staging"
+      exit 1
+    fi
+    sleep 0.5
+  done
+  test -s "$native_bridge/fixture.json"
+  # Only the exact disposable project/work routes enter the test classpath
+  # controller; normal HTTPS endpoint and trust policy are unchanged.
+  python3 - <<'PY'
+import json, uuid
+from pathlib import Path
+f = json.loads(Path('/tmp/u06-native-completion-bridge/fixture.json').read_text())
+assert f['mode'] == 'NATIVE_XML_ONLY'
+assert type(f['port']) is int and 1024 <= f['port'] <= 65535
+assert f['project'] == '00000000-0000-0000-0000-000000000099'
+assert str(uuid.UUID(f['work'])) == f['work']
+p = Path('/tmp/u06-t04a-tls/nginx.conf')
+s = p.read_text()
+marker = 'location / {'
+assert s.count(marker) == 1
+routes = ''
+for route in ('acceptance', 'completion'):
+    routes += f'''location = /v1/projects/{f["project"]}/u06-synthetic-{route}/{f["work"]} {{
+        proxy_pass http://127.0.0.1:{f["port"]};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+      }}
+      '''
+p.write_text(s.replace(marker, routes + marker))
+PY
+  docker exec u06-t04a-tls nginx -t
+  docker exec u06-t04a-tls nginx -s reload
+  # Private no-backup bridge files. Only fixture metadata and independently
+  # computed byte inventory leave the device; never raw native XML or answers.
+  adb shell run-as "$APP_ID" mkdir -p no_backup
+  adb shell -T "run-as $APP_ID sh -c 'umask 077; cat > no_backup/u06_native_fixture.json'" \
+    < "$native_bridge/fixture.json"
+  native_class=org.odk.collect.android.recordwork.ConnectedNativeExplicitPackageTest
+  adb shell am force-stop "$APP_ID"
+  run_one nativePhaseOneStageAndProposeInventory "$native_class"
+  (umask 077; adb exec-out run-as "$APP_ID" cat no_backup/u06_native_proposal.json > "$native_bridge/proposal.pending")
+  test -s "$native_bridge/proposal.pending"
+  test "$(wc -c < "$native_bridge/proposal.pending")" -le 4096
+  mv "$native_bridge/proposal.pending" "$native_bridge/proposal.json"
+  for attempt in $(seq 1 100); do
+    if test -s "$native_bridge/approval.json"; then break; fi
+    if test -f "$native_bridge/backend.exit"; then
+      echo "::error::Native synthetic commitment binding failed"
+      exit 1
+    fi
+    sleep 0.2
+  done
+  test -s "$native_bridge/approval.json"
+  echo "U06_NATIVE_INDEPENDENT_WIRE_BOUND"
+  adb shell -T "run-as $APP_ID sh -c 'umask 077; cat > no_backup/u06_native_approval.json'" \
+    < "$native_bridge/approval.json"
+  adb shell am force-stop "$APP_ID"
+  run_one nativePhaseTwoFreezeBoundWorkingPackage "$native_class"
+  adb shell am force-stop "$APP_ID"
+  run_one nativePhaseThreeDispatchExactlyOnceAfterRestart "$native_class"
+  adb shell am force-stop "$APP_ID"
+  run_one nativePhaseFourRecoverCommittedPackageWithoutResending "$native_class"
+  for name in fixture.json approval.json proposal.json retained.json dispatch.json; do
+    adb shell run-as "$APP_ID" test ! -e "no_backup/u06_native_$name"
+  done
+  touch "$native_bridge/device.passed"
+  for attempt in $(seq 1 120); do
+    if test -f "$native_bridge/backend.exit"; then break; fi
+    sleep 1
+  done
+  test "$(cat "$native_bridge/backend.exit")" = 0
+  grep -q '^U06_NATIVE_POSTGRES_EXACT_PACKAGE_COMPLETION_PASS' "$native_bridge/backend.log"
+  echo "U06_CONNECTED_NATIVE_ENCRYPTED_PACKAGE_COMPLETION_PASS"
 fi
 run_one phaseOneWriteOnlyEncryptedNoBackupCiphertext
 # An actual process stop, not reconstructing an object in the same JVM.

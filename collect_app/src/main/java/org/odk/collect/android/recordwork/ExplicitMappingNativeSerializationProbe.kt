@@ -6,9 +6,7 @@ import org.javarosa.core.services.transport.payload.ByteArrayPayload
 import org.javarosa.model.xform.XFormSerializingVisitor
 import org.w3c.dom.Element
 import org.w3c.dom.Node
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Disposable, text/integer-only native serialization rehearsal.
@@ -88,13 +86,12 @@ internal object ExplicitMappingNativeSerializationProbe {
         }
         try {
             require(bytes.isNotEmpty())
-            val factory = DocumentBuilderFactory.newInstance().apply {
-                isNamespaceAware = true
-                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-                setFeature("http://xml.org/sax/features/external-general-entities", false)
-                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-            }
-            val document = factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+            // Use the already-qualified Android/Harmony and desktop strict
+            // parser boundary. Android's DOM provider does not support the
+            // desktop-only disallow-doctype-decl JAXP switch directly.
+            // Decode strict UTF-8 without altering the original wire bytes.
+            val document = RecordWorkSafeXml.parse(Charsets.UTF_8.newDecoder().decode(
+                java.nio.ByteBuffer.wrap(bytes)).toString(), 8_388_608, 12, 10_000)
             val root = document.documentElement
             require(document.doctype == null &&
                 root.getAttribute("id") == binding.targetFormId &&

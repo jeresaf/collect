@@ -12,8 +12,9 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Disposable, text/integer-only native serialization rehearsal.
- * No XML, value digest, editor, instance repository entry or upload grant
- * leaves this boundary. Unsupported native inventory fails closed.
+ * Validated XML is scoped to the trusted encrypted package creator; no
+ * plaintext file, editor, instance repository entry or upload grant is produced.
+ * Unsupported native inventory fails closed.
  */
 internal object ExplicitMappingNativeSerializationProbe {
     fun accepts(
@@ -30,7 +31,35 @@ internal object ExplicitMappingNativeSerializationProbe {
         scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
         answers: Map<String, String>,
         binding: QuarantinedWorkDraft
-    ): ProtectedAttemptedPackageEvidence? = try {
+    ): ProtectedAttemptedPackageEvidence? = withVerifiedXml(targetXForm, scope, answers, binding) { _, evidence ->
+        evidence
+    }
+
+    // Only the trusted private package creator consumes the bytes while
+    // they are in memory. The validated buffer is wiped on every exit.
+    // No ordinary editor or uploader receives a plaintext path or handle.
+    internal fun <T> withVerifiedXml(
+        targetXForm: String,
+        scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
+        answers: Map<String, String>,
+        binding: QuarantinedWorkDraft,
+        consume: (ByteArray, ProtectedAttemptedPackageEvidence) -> T
+    ): T? {
+        val bytes = verifiedXml(targetXForm, scope, answers, binding) ?: return null
+        try {
+            return consume(bytes, ProtectedAttemptedPackageEvidence(bytes.size,
+                ExplicitMappingAuthorizationVerifier.sha256(bytes), emptyList()))
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    private fun verifiedXml(
+        targetXForm: String,
+        scope: ExplicitMappingAuthorizationVerifier.ConsentBoundScope,
+        answers: Map<String, String>,
+        binding: QuarantinedWorkDraft
+    ): ByteArray? = try {
         require(scope.mapping.manifest.rules.all {
             it.type == ExplicitScalarType.TEXT || it.type == ExplicitScalarType.INTEGER
         })
@@ -104,10 +133,10 @@ internal object ExplicitMappingNativeSerializationProbe {
                 }
             }
             compare(form.instance.root, root, 0)
-            ProtectedAttemptedPackageEvidence(bytes.size,
-                ExplicitMappingAuthorizationVerifier.sha256(bytes), emptyList())
-        } finally {
+            bytes
+        } catch (failure: Throwable) {
             bytes.fill(0)
+            throw failure
         }
     } catch (_: Exception) {
         null

@@ -148,7 +148,13 @@ class ProtectedTypedReviewStoreTest {
         rejects { saved.copy(canUpload = true) }
     }
 
-    @Test fun explicitReceiptProvenanceIsImmutableEncryptedAndRestartScoped() {
+    @Test fun explicitReceiptProvenanceIsImmutableEncryptedAndRestartScoped() =
+        explicitReceiptScenario(freezePackage = false)
+
+    @Test fun explicitNativeWorkingPackageIsEncryptedBoundAndRequiredForRecovery() =
+        explicitReceiptScenario(freezePackage = true)
+
+    private fun explicitReceiptScenario(freezePackage: Boolean) {
         org.javarosa.model.xform.XFormsModule().registerModule()
         val xml = """
             <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms">
@@ -376,15 +382,62 @@ class ProtectedTypedReviewStoreTest {
         file.writeBytes(intactReceipt)
         checkpointFile.writeBytes(originalCiphertext)
         workingFile.writeBytes(intactWorking)
-        fun pending(revision: String = currentRevision) = provenance().rehearsePendingCompletion(
-            b, id(2), envelope, receipt, receipt, expected, keys.public, 1790000002, allow,
-            xml, commitment, revision, attemptId, wire(secondEdit))
-        rejects { pending(secondRevision) }
-        val pendingEvidence = pending()
-        assertEquals("EXPLICIT_COMPLETION_PENDING_NO_AUTHORITY", pendingEvidence.state)
-        assertFalse(pendingEvidence.canUpload)
         val pendingFile = File(area, "protected-explicit-pending.aesgcm")
         val completedFile = File(area, "protected-explicit-completed.aesgcm")
+        val packageFile = File(area, "protected-explicit-package.aesgcm")
+        fun pending(revision: String = currentRevision, digest: String = wire(secondEdit)) =
+            if (freezePackage) provenance().rehearsePendingWorkingPackage(
+                b, id(2), envelope, receipt, receipt, expected, keys.public, 1790000002, allow,
+                xml, commitment, revision, attemptId, digest)
+            else provenance().rehearsePendingCompletion(
+                b, id(2), envelope, receipt, receipt, expected, keys.public, 1790000002, allow,
+                xml, commitment, revision, attemptId, digest)
+        fun preparedRecovery(revision: String = currentRevision, digest: String = wire(secondEdit),
+                             attempt: String = attemptId) =
+            provenance().rehearsePreparedWorkingPackageRecovery(
+                b, id(2), envelope, receipt, revision, attempt, digest)
+        // A crashed package publication by itself is already a conservative
+        // attempt marker. Never overwrite it, recover it as a valid package,
+        // fall back to the legacy path, or admit further edits.
+        if (freezePackage) {
+            packageFile.writeBytes(byteArrayOf(1, 2, 3))
+            assertTrue(ProtectedSubmissionAttemptGuard.hasAttempt(disk.root, b))
+            assertTrue(ProtectedSubmissionAttemptGuard.hasBoundAttempt(disk.root, b))
+            rejects { edit(currentRevision) }
+            rejects { pending() }
+            rejects { preparedRecovery() }
+            assertTrue(packageFile.readBytes().contentEquals(byteArrayOf(1, 2, 3)))
+            assertTrue(packageFile.delete()) // disposable test reset only
+        }
+        rejects { pending(secondRevision) }
+        rejects { pending(digest = wire(edited)) }
+        assertFalse(packageFile.exists())
+        assertFalse(pendingFile.exists())
+        val pendingEvidence = pending()
+        assertEquals(if (freezePackage) "EXPLICIT_ENCRYPTED_PACKAGE_PENDING_NO_AUTHORITY"
+            else "EXPLICIT_COMPLETION_PENDING_NO_AUTHORITY", pendingEvidence.state)
+        assertFalse(pendingEvidence.canUpload)
+        val packageCiphertext = if (freezePackage) packageFile.readBytes() else null
+        if (freezePackage) {
+            assertTrue(packageFile.isFile)
+            val encrypted = requireNotNull(packageCiphertext)
+            assertFalse(encrypted.toString(Charsets.ISO_8859_1).contains("<data"))
+            assertFalse(encrypted.toString(Charsets.ISO_8859_1).contains("<age>44</age>"))
+            val recovered = preparedRecovery()
+            assertEquals("RECOVERED_EXPLICIT_ENCRYPTED_PACKAGE_NO_AUTHORITY", recovered.state)
+            assertEquals(currentRevision, recovered.workingRevision)
+            assertFalse(recovered.canUpload)
+            assertFalse(recovered.canFinalize)
+            assertFalse(recovered.canOpenEditor)
+            assertEquals(recovered, preparedRecovery())
+            assertTrue(encrypted.contentEquals(packageFile.readBytes()))
+            rejects { preparedRecovery(revision = secondRevision) }
+            rejects { preparedRecovery(digest = wire(edited)) }
+            rejects { preparedRecovery(attempt = id(22)) }
+        } else {
+            assertFalse(packageFile.exists())
+            rejects { preparedRecovery() }
+        }
         assertTrue(pendingFile.isFile)
         assertTrue(ProtectedSubmissionAttemptGuard.hasAttempt(disk.root, b))
         assertTrue(ProtectedSubmissionAttemptGuard.hasBoundAttempt(disk.root, b))
@@ -435,6 +488,37 @@ class ProtectedTypedReviewStoreTest {
         assertTrue(workingFile.delete())
         deniedBeforeOracle()
         workingFile.writeBytes(intactWorking)
+        if (freezePackage) {
+            val encrypted = requireNotNull(packageCiphertext)
+            packageFile.writeBytes(changed(encrypted))
+            rejects { preparedRecovery() }
+            deniedBeforeOracle()
+            packageFile.writeBytes(encrypted)
+            assertTrue(packageFile.delete())
+            rejects { preparedRecovery() }
+            // V3 must not fall back to the V2 pending/recovery path.
+            deniedBeforeOracle()
+            packageFile.writeBytes(encrypted)
+            assertTrue(pendingFile.delete())
+            assertTrue(ProtectedSubmissionAttemptGuard.hasAttempt(disk.root, b))
+            rejects { preparedRecovery() }
+            var contacted = false
+            rejects {
+                provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
+                    currentRevision, attemptId, wire(secondEdit)) {
+                    contacted = true
+                    true
+                }
+            }
+            assertFalse(contacted)
+            pendingFile.writeBytes(pendingCiphertext)
+            assertEquals("RECOVERED_EXPLICIT_ENCRYPTED_PACKAGE_NO_AUTHORITY", preparedRecovery().state)
+        } else {
+            // An unexpected package cannot alter the authenticated legacy latch.
+            packageFile.writeBytes(byteArrayOf(1, 2, 3))
+            deniedBeforeOracle()
+            assertTrue(packageFile.delete())
+        }
 
         // A response loss or a change while the oracle is executing must
         // never publish completion or clear the immutable pending latch.
@@ -445,9 +529,10 @@ class ProtectedTypedReviewStoreTest {
             }
         }
         assertFalse(completedFile.exists())
-        for ((retainedFile, original) in listOf(
+        val retainedFiles = listOf(
             workingFile to intactWorking, checkpointFile to originalCiphertext
-        )) {
+        ) + (if (freezePackage) listOf(packageFile to requireNotNull(packageCiphertext)) else emptyList())
+        for ((retainedFile, original) in retainedFiles) {
             var contacted = false
             rejects {
                 provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
@@ -472,12 +557,17 @@ class ProtectedTypedReviewStoreTest {
         assertTrue(pendingFile.exists())
         assertTrue(originalCiphertext.contentEquals(checkpointFile.readBytes()))
         assertTrue(intactWorking.contentEquals(workingFile.readBytes()))
+        if (freezePackage) {
+            assertTrue(requireNotNull(packageCiphertext).contentEquals(packageFile.readBytes()))
+            assertEquals("RECOVERED_EXPLICIT_ENCRYPTED_PACKAGE_NO_AUTHORITY", preparedRecovery().state)
+        }
         rejects { admission() }
         rejects { reconcile(response = false) }
         val corrupted = completedCiphertext.copyOf()
         corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
         completedFile.writeBytes(corrupted)
         rejects { reconcile() }
+        if (freezePackage) rejects { preparedRecovery() }
         assertTrue(corrupted.contentEquals(completedFile.readBytes()))
         rejects { edit(currentRevision) }
     }

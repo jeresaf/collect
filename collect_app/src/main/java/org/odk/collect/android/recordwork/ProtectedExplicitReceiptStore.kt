@@ -13,7 +13,8 @@ import java.security.PublicKey
 /**
  * Immutable, encrypted receipt provenance rehearsal in the existing no-backup
  * vault. Receipt records contain no values. Separate quarantined checkpoints
- * contain only encrypted, verified mapped scalars; no instance XML, editor or upload rights.
+ * contain encrypted, verified mapped scalars. An optional frozen native package
+ * contains only AEAD-encrypted XML, never a standard Instance or upload right.
  * Callers must obtain the expected receipt, scope, project and key from
  * independently authenticated server state. This is not a delivery ledger.
  * The shared monitor is process-local; no network calls occur while held.
@@ -537,6 +538,91 @@ internal class ProtectedExplicitReceiptStore(
         }
     }
 
+    /**
+     * Rehearse freezing the exact native XML produced from the authenticated
+     * working revision. Unlike the digest-only legacy pending rehearsal,
+     * this publishes an immutable encrypted package and a V3 pending latch
+     * that commits to its ciphertext. No plaintext file or send capability
+     * is returned. A partial publication is deliberately blocking.
+     */
+    fun rehearsePendingWorkingPackage(
+        binding: QuarantinedWorkDraft, serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?, nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        targetXForm: String, expectedCommitment: String, expectedRevision: String,
+        attemptId: String, expectedWireCommitment: String
+    ): Evidence {
+        rehearseWorkingSubmission(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto, targetXForm, expectedCommitment,
+            expectedRevision, attemptId, expectedWireCommitment)
+        val query = completionQuery(binding, serverProjectId, envelope, receipt, attemptId, expectedWireCommitment)
+        return synchronized(ProtectedDraftComponentLock.monitor) {
+            val snapshot = readWorkingSnapshot(binding, envelope, receipt, expectedCommitment)
+            require(snapshot.first == expectedRevision)
+            val area = completionArea(binding)
+            require(!ProtectedSubmissionAttemptGuard.hasAttempt(root, binding))
+            requireNotNull(ExplicitMappingNativeSerializationProbe.withVerifiedXml(
+                targetXForm, envelope.scope, snapshot.second, binding
+            ) { xml, local ->
+                // The exact byte inventory must match the independently bound
+                // server wire; the previous digest-only rehearsal is not enough.
+                requirePreparedWire(binding, query, local)
+                require(xml.size in 1..(MAX_CHECKPOINT - 30))
+                verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+                    expected, trustedKey, nowEpochSecond, veto)
+                require(readWorkingSnapshot(binding, envelope, receipt, expectedCommitment) == snapshot)
+                val base = completionMaterial(binding, envelope, receipt, query, expectedRevision)
+                try {
+                    val file = File(area, PREPARED_PACKAGE)
+                    require(!Files.isSymbolicLink(file.toPath()) && !file.exists())
+                    val sealed = cipher.seal(xml, preparedPackageAad(binding, base))
+                    try {
+                        require(sealed.size in 30..MAX_CHECKPOINT && file.createNewFile())
+                        FileOutputStream(file).use { out -> out.write(sealed); out.fd.sync() }
+                        // Package presence alone freezes edits even if the
+                        // process dies before the pending latch is written.
+                        val digest = verifyPreparedPackage(binding, query, file, base)
+                        require(digest == ExplicitMappingAuthorizationVerifier.sha256(sealed))
+                        val current = completionMaterial(binding, envelope, receipt, query, expectedRevision)
+                        try { require(MessageDigest.isEqual(current, base)) } finally { current.fill(0) }
+                        val clear = preparedCompletionMaterial(base, digest)
+                        try {
+                            writeCompletionMarker(binding, area, PENDING_COMPLETION, clear)
+                            requireCompletionProvenance(binding, envelope, receipt, clear)
+                        } finally { clear.fill(0) }
+                    } finally { sealed.fill(0) }
+                } finally { base.fill(0) }
+                Evidence("EXPLICIT_ENCRYPTED_PACKAGE_PENDING_NO_AUTHORITY", expectedRevision)
+            })
+        }
+    }
+
+    /** Restart inspection of the encrypted package only. No bytes, editor
+     * capability, new authorization or automatic retry escape the store. */
+    fun rehearsePreparedWorkingPackageRecovery(
+        binding: QuarantinedWorkDraft, serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedRevision: String, attemptId: String, expectedWireCommitment: String
+    ): Evidence {
+        val query = completionQuery(binding, serverProjectId, envelope, receipt, attemptId, expectedWireCommitment)
+        return synchronized(ProtectedDraftComponentLock.monitor) {
+            val clear = verifiedCompletionMaterial(binding, envelope, receipt, query, expectedRevision,
+                requirePackage = true)
+            try {
+                val area = requireCompletionProvenance(binding, envelope, receipt, clear)
+                val completed = File(area, COMPLETED_COMPLETION)
+                require(!Files.isSymbolicLink(completed.toPath()))
+                if (completed.exists()) requireCompletionMarker(binding, area, COMPLETED_COMPLETION, clear)
+                Evidence("RECOVERED_EXPLICIT_ENCRYPTED_PACKAGE_NO_AUTHORITY", expectedRevision)
+            } finally { clear.fill(0) }
+        }
+    }
+
     /** Internal synthetic HTTP contract adapter. The production server does
      * not expose this route; no UI or background caller is installed. */
     internal fun rehearseSyntheticHttpsCompletionRecovery(
@@ -562,18 +648,22 @@ internal class ProtectedExplicitReceiptStore(
     ): Evidence {
         val query = completionQuery(binding, serverProjectId, envelope, receipt, attemptId, expectedWireCommitment)
         val clear = synchronized(ProtectedDraftComponentLock.monitor) {
-            completionMaterial(binding, envelope, receipt, query, expectedRevision)
+            val material = verifiedCompletionMaterial(binding, envelope, receipt, query, expectedRevision)
+            try {
+                requireCompletionProvenance(binding, envelope, receipt, material)
+                material
+            } catch (failure: Throwable) {
+                material.fill(0)
+                throw failure
+            }
         }
         try {
-            synchronized(ProtectedDraftComponentLock.monitor) {
-                requireCompletionProvenance(binding, envelope, receipt, clear)
-            }
             // No network-capable callback is invoked under the draft lock.
             require(independentlyVerifiedCompletion(query)) { "Verified completion unavailable" }
             return synchronized(ProtectedDraftComponentLock.monitor) {
                 // The network call runs outside the lock. Recheck both retained
                 // ciphertexts before publishing any local completion.
-                val current = completionMaterial(binding, envelope, receipt, query, expectedRevision)
+                val current = verifiedCompletionMaterial(binding, envelope, receipt, query, expectedRevision)
                 try { require(MessageDigest.isEqual(current, clear)) } finally { current.fill(0) }
                 val area = requireCompletionProvenance(binding, envelope, receipt, clear)
                 val completed = File(area, COMPLETED_COMPLETION)
@@ -621,6 +711,64 @@ internal class ProtectedExplicitReceiptStore(
             query.workId, query.receipt.receiptId, query.receipt.grantId, query.receipt.recommendationId,
             query.receipt.requestId, query.attemptId, query.wireCommitment, query.envelopeSha256,
             query.signatureSha256, revision, completionCiphertextDigest(baseline)))
+    }
+
+    // V3 is distinguishable from V2 even if the package file disappears.
+    // A missing or replaced package can never fall back to digest-only recovery:
+    // the retained authenticated pending latch must match the computed material.
+    private fun verifiedCompletionMaterial(
+        binding: QuarantinedWorkDraft,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        query: CompletionQuery, revision: String, requirePackage: Boolean = false
+    ): ByteArray {
+        val base = completionMaterial(binding, envelope, receipt, query, revision)
+        try {
+            val area = ProtectedMultipartSubmission.submissionAttemptArea(root, binding)
+            val file = File(area, PREPARED_PACKAGE)
+            require(!Files.isSymbolicLink(file.toPath()))
+            if (!file.exists()) {
+                require(!requirePackage)
+                return base.copyOf()
+            }
+            return preparedCompletionMaterial(base, verifyPreparedPackage(binding, query, file, base))
+        } finally { base.fill(0) }
+    }
+
+    private fun preparedCompletionMaterial(base: ByteArray, packageSha: String): ByteArray =
+        frame(listOf("DC_EXPLICIT_COMPLETION_V3",
+            ExplicitMappingAuthorizationVerifier.sha256(base), packageSha))
+
+    private fun preparedPackageAad(binding: QuarantinedWorkDraft, base: ByteArray): ByteArray =
+        frame(listOf("DC_EXPLICIT_NATIVE_PACKAGE_V1",
+            ExplicitMappingAuthorizationVerifier.sha256(aad(binding)),
+            ExplicitMappingAuthorizationVerifier.sha256(base)))
+
+    private fun requirePreparedWire(binding: QuarantinedWorkDraft, query: CompletionQuery,
+                                    local: ProtectedAttemptedPackageEvidence) {
+        require(local.attachments.isEmpty())
+        val wire = ProtectedWireCommitment.compute(query.serverProjectId, query.actorId,
+            binding.workId, binding.sourceSubmissionId, binding.targetFormVersionId,
+            query.attemptId, binding.reservedInstanceId, binding.workType, local)
+        require(MessageDigest.isEqual(wire.toByteArray(Charsets.US_ASCII),
+            query.wireCommitment.toByteArray(Charsets.US_ASCII))) { "Prepared package wire differs" }
+    }
+
+    private fun verifyPreparedPackage(binding: QuarantinedWorkDraft, query: CompletionQuery,
+                                      file: File, base: ByteArray): String {
+        require(file.isFile && file.canonicalFile == file.absoluteFile &&
+            !Files.isSymbolicLink(file.toPath()) && file.length() in 30..MAX_CHECKPOINT.toLong())
+        val sealed = file.readBytes()
+        try {
+            require(sealed.size in 30..MAX_CHECKPOINT)
+            val xml = cipher.open(sealed, preparedPackageAad(binding, base))
+            try {
+                require(xml.size in 1..(MAX_CHECKPOINT - 30))
+                requirePreparedWire(binding, query, ProtectedAttemptedPackageEvidence(
+                    xml.size, ExplicitMappingAuthorizationVerifier.sha256(xml), emptyList()))
+                return ExplicitMappingAuthorizationVerifier.sha256(sealed)
+            } finally { xml.fill(0) }
+        } finally { sealed.fill(0) }
     }
 
     private fun completionCiphertextDigest(file: File): String {
@@ -877,6 +1025,7 @@ internal class ProtectedExplicitReceiptStore(
     companion object {
         private const val PENDING_COMPLETION = "protected-explicit-pending.aesgcm"
         private const val COMPLETED_COMPLETION = "protected-explicit-completed.aesgcm"
+        private const val PREPARED_PACKAGE = "protected-explicit-package.aesgcm"
         private const val MAX_CIPHER = 2048
         private const val MAX_CHECKPOINT = 2_100_000
         private const val VERIFIED_DELIVERY = "VERIFIED_RESTRICTED_DELIVERY_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT"

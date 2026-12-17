@@ -26,7 +26,10 @@ jobs:
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || github.event.pull_request.head.ref == 'feature/u06-cross-version-mapping' || (github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation' || (github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification' || github.event.pull_request.head.ref == 'feature/c06-r9-committed-qualification'))))
     name: Build one pinned backend for all emulator profiles
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && 35 || 25 }}
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout verified backend base
         uses: actions/checkout@v4
@@ -59,49 +62,6 @@ jobs:
             if [[ "$attempt" == 3 ]]; then exit 1; fi
             sleep "$((attempt * 30))"
           done
-      - name: Qualify and seal fixture Maven dependencies on the shared backend runner
-        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping'
-        working-directory: backend-reference/backend
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$U08_BACKEND_SHA"
-          d="$RUNNER_TEMP/u06-completion-maven"
-          mkdir -m 700 "$d"
-          printf '%s\n' '<settings/>' > "$d/settings.xml"
-          # Actually execute the selected PostgreSQL test, not just test-compile:
-          # Surefire can acquire its JUnit provider only when tests run.
-          # No bridge properties are set: this is the ordinary loopback gate.
-          mvn -s "$d/settings.xml" -Dmaven.repo.local="$HOME/.m2/repository" -C -B -ntp \
-            '-Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement' test
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-          p = Path('target/surefire-reports/TEST-org.odk.platform.security.OpenRosaRealHttpPostgresIT.xml')
-          root = ET.parse(p).getroot()
-          cases = [c for c in root.findall('testcase')
-                   if c.get('name') == 'u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement']
-          assert len(cases) == 1
-          assert not any(child.tag in ('failure', 'error', 'skipped') for child in cases[0])
-          PY
-          # Preserve repository-origin metadata, excluding failed/partial downloads.
-          # Export neither Maven credentials nor test fixture state.
-          tar --exclude='*.lastUpdated' --exclude='*.part' --exclude='*.part.lock' \
-            -C "$HOME/.m2" -czf "$d/repository.tar.gz" repository
-          cd "$d"
-          printf '%s\n' "$U08_BACKEND_SHA" > source-commit.txt
-          printf '%s\n' "$U08_ANDROID_SHA" > android-commit.txt
-          sha256sum repository.tar.gz settings.xml source-commit.txt android-commit.txt > SHA256SUMS
-          echo "U06_COMPLETION_MAVEN_REPOSITORY_QUALIFIED"
-      - name: Publish qualified Maven repository for the isolated completion profile
-        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping'
-        uses: actions/upload-artifact@v4
-        with:
-          name: u06-completion-maven-${{ github.run_id }}
-          path: ${{ runner.temp }}/u06-completion-maven/
-          compression-level: 0
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 7
       - name: Record source pin and executable jar digest
         run: |
           set -euo pipefail
@@ -121,6 +81,176 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      # The production-like jar above is independent of the explicit fixture.
+      # A fixture acquisition failure MUST block its profile, not suppress the other 13.
+      - name: Restore previously test-qualified completion dependency cache
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping'
+        id: completion_cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/u06-completion-cache
+          key: u06-completion-maven-v2-${{ runner.os }}-java17-${{ hashFiles('backend-reference/backend/pom.xml') }}
+      - name: Optionally seed from the already qualified backend CI archive
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && env.U08_BACKEND_SHA == '01499ecc2ddf333c181ebb3c4d934806f7133168' && steps.completion_cache.outputs.cache-hit != 'true'
+        id: completion_seed
+        continue-on-error: true
+        timeout-minutes: 4
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: jeresaf/data-collector
+          run-id: 49873201162
+          name: qualified-maven-49873201162
+          path: ${{ runner.temp }}/u06-completion-seed
+      - name: Qualify and seal fixture Maven dependencies on the shared backend runner
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping'
+        id: completion_maven
+        continue-on-error: true
+        timeout-minutes: 18
+        working-directory: backend-reference/backend
+        env:
+          U06_SEED_OUTCOME: ${{ steps.completion_seed.outcome }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$U08_BACKEND_SHA"
+          d="$RUNNER_TEMP/u06-completion-maven"
+          cache="$RUNNER_TEMP/u06-completion-cache"
+          seed="$RUNNER_TEMP/u06-completion-seed"
+          logs="$RUNNER_TEMP/u06-completion-acquisition"
+          mkdir -m 700 "$d" "$logs"
+          mkdir -p "$cache"
+          report=target/surefire-reports/TEST-org.odk.platform.security.OpenRosaRealHttpPostgresIT.xml
+          test ! -e "$report"
+          selected='OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement'
+          run_fixture() {
+            local log="$1"
+            shift
+            mvn -s "$cache/settings.xml" -Dmaven.repo.local="$cache/repository" -C -B -ntp \
+              "$@" "-Dtest=$selected" -DfailIfNoTests=true -Dsurefire.failIfNoSpecifiedTests=true test >"$log" 2>&1
+          }
+          acquisition_failure() {
+            local log="$1"
+            # Never retry a test that actually ran, or mask a compile/assertion failure.
+            test ! -e "$report" &&
+              ! grep -Eq 'Tests run:|Running org\.odk\.platform\.security\.OpenRosaRealHttpPostgresIT|There are test failures' "$log" &&
+              grep -Eqi 'Failed to collect dependencies|Failed to read artifact descriptor|Could not resolve dependencies|Non-resolvable (import POM|parent POM)|Plugin .* could not be resolved|Could not (find|transfer) artifact|Cannot access .* in offline mode|has not been downloaded from it before' "$log"
+          }
+          require_acquisition_failure() {
+            if ! acquisition_failure "$1"; then
+              tail -n 70 "$1"
+              echo "::error::Fixture failed outside dependency acquisition; refusing retry"
+              exit 1
+            fi
+            echo "Fixture dependency acquisition unavailable ($(basename "$1"))"
+          }
+          write_central_settings() {
+            local endpoint="$1"
+            # Keep the Central repository ID unchanged so cached BOMs and jars
+            # remain addressable. Only the official Central endpoint changes.
+            if [[ "$endpoint" == https://repo.maven.apache.org/maven2 ]]; then
+              printf '%s\n' '<settings/>' > "$cache/settings.xml"
+            else
+              printf '%s\n' "<settings><profiles><profile><id>u06-central-alternate</id><repositories><repository><id>central</id><url>$endpoint</url></repository></repositories><pluginRepositories><pluginRepository><id>central</id><url>$endpoint</url></pluginRepository></pluginRepositories></profile></profiles><activeProfiles><activeProfile>u06-central-alternate</activeProfile></activeProfiles></settings>" > "$cache/settings.xml"
+            fi
+          }
+          if [[ "$U06_SEED_OUTCOME" == success ]]; then
+            # Only this known successful public backend run is an optional seed.
+            # It is not evidence for the Android gate; the test below must run.
+            (cd "$seed"; sha256sum -c SHA256SUMS)
+            source_pin="$(cat "$seed/source-commit.txt")"
+            case "$source_pin" in
+              01499ecc2ddf333c181ebb3c4d934806f7133168|dc6dcdea5986dbb8e2cf47719950527acd78b815) ;;
+              *) echo "::error::Unexpected backend seed source"; exit 1 ;;
+            esac
+            test ! -e "$cache/repository"
+            tar -xzf "$seed/repository.tar.gz" -C "$cache"
+            cp "$seed/settings.xml" "$cache/settings.xml"
+            echo "U06_COMPLETION_BACKEND_SEED_VERIFIED"
+          fi
+          passed=false
+          if [[ -d "$cache/repository" && -s "$cache/settings.xml" ]]; then
+            if run_fixture "$logs/seed-or-cache.log" -o; then
+              passed=true
+            else
+              require_acquisition_failure "$logs/seed-or-cache.log"
+            fi
+          fi
+          if [[ "$passed" != true ]]; then
+            # Use the shared service build's warm Maven repository instead of
+            # making the emulator reacquire the pinned BOMs from scratch.
+            rm -rf "$cache/repository"
+            cp -a "$HOME/.m2/repository" "$cache/repository"
+            write_central_settings https://repo.maven.apache.org/maven2
+            if run_fixture "$logs/warm-offline.log" -o; then
+              passed=true
+            else
+              require_acquisition_failure "$logs/warm-offline.log"
+            fi
+          fi
+          if [[ "$passed" != true ]]; then
+            # Surefire dynamically resolves its provider on test execution.
+            # Three bounded attempts, only for acquisition failures, and
+            # without changing any dependency or weakening checksum validation.
+            attempt=0
+            for endpoint in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+              attempt=$((attempt + 1))
+              write_central_settings "$endpoint"
+              if run_fixture "$logs/online-$attempt.log" -U; then
+                passed=true
+                break
+              fi
+              require_acquisition_failure "$logs/online-$attempt.log"
+              if [[ "$attempt" != 3 ]]; then sleep "$((attempt * 15))"; fi
+            done
+          fi
+          if [[ "$passed" != true ]]; then
+            tail -n 70 "$logs/online-3.log"
+            echo "::error::Fixture Maven acquisition exhausted"
+            exit 1
+          fi
+          # Require a real, successful, selected test case. No skip or simulated pass.
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          p = Path('target/surefire-reports/TEST-org.odk.platform.security.OpenRosaRealHttpPostgresIT.xml')
+          root = ET.parse(p).getroot()
+          cases = [c for c in root.findall('testcase')
+                   if c.get('name') == 'u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement']
+          assert len(cases) == 1
+          assert not any(child.tag in ('failure', 'error', 'skipped') for child in cases[0])
+          PY
+          tar --exclude='*.lastUpdated' --exclude='*.part' --exclude='*.part.lock' \
+            -C "$cache" -czf "$d/repository.tar.gz" repository
+          cp "$cache/settings.xml" "$d/settings.xml"
+          cd "$d"
+          printf '%s\n' "$U08_BACKEND_SHA" > source-commit.txt
+          printf '%s\n' "$U08_ANDROID_SHA" > android-commit.txt
+          sha256sum repository.tar.gz settings.xml source-commit.txt android-commit.txt > SHA256SUMS
+          echo "U06_COMPLETION_MAVEN_REPOSITORY_QUALIFIED"
+      - name: Publish qualified Maven repository for the isolated completion profile
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && steps.completion_maven.outcome == 'success'
+        id: completion_publish
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: u06-completion-maven-${{ github.run_id }}
+          path: ${{ runner.temp }}/u06-completion-maven/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Save dependency cache after actual fixture qualification
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && steps.completion_maven.outcome == 'success' && steps.completion_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/u06-completion-cache
+          key: u06-completion-maven-v2-${{ runner.os }}-java17-${{ hashFiles('backend-reference/backend/pom.xml') }}
+      - name: Report mandatory completion qualification unavailable
+        if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && steps.completion_publish.outcome != 'success'
+        run: echo "::warning::No qualified completion archive; the bound-amendment-lost-response profile must fail closed on download. Other emulator profiles retain the verified service jar."
+
   android-dependency-preparation:
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || github.event.pull_request.head.ref == 'feature/u06-cross-version-mapping' || (github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation' || (github.event.pull_request.head.ref == 'feature/c06-r3-android-dependency-qualification' || github.event.pull_request.head.ref == 'feature/c06-r9-committed-qualification'))))
     name: Prepare shared Android build dependencies

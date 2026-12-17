@@ -73,10 +73,17 @@ class ProtectedExplicitSyntheticTransportTest {
             assertTrue(runCatching { client.sendSyntheticExplicitPackage(b, q, bytes) }.isFailure)
             assertEquals(0, opens)
         }
-        reject(q = query.copy(wireCommitment = "0".repeat(64)))
-        reject(q = query.copy(attemptId = id(100)))
-        reject(q = query.copy(workId = id(100)))
-        reject(q = query.copy(serverProjectId = id(100)))
+        // CompletionQuery intentionally isn't a data class: keep its
+        // redacted diagnostic representation and construct negative scopes
+        // explicitly without exposing copy semantics in the production type.
+        fun altered(projectId: String = query.serverProjectId, workId: String = query.workId,
+                    attemptId: String = query.attemptId, wire: String = query.wireCommitment) =
+            ProtectedExplicitReceiptStore.CompletionQuery(projectId, query.actorId, workId,
+                query.receipt, attemptId, wire, query.envelopeSha256, query.signatureSha256)
+        reject(q = altered(wire = "0".repeat(64)))
+        reject(q = altered(attemptId = id(100)))
+        reject(q = altered(workId = id(100)))
+        reject(q = altered(projectId = id(100)))
         reject(bytes = xml + byteArrayOf(0))
         reject(b = binding.copy(actorContextSha256 = "0".repeat(64)))
         reject(b = configure("https://example.invalid/v1/projects/$serverProject"))

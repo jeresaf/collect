@@ -107,22 +107,81 @@ build_with_rate_limit_retry() {
   done
 }
 
+# Install both APKs before the read-only network readiness check. No
+# stateful instrumentation has executed at this point.
 build_with_rate_limit_retry /tmp/u06-initial-build.log \
-  :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest
+  :collect_app:installDebug :collect_app:installDebugAndroidTest
 
-host_health initial-instrumentation
-./gradlew :collect_app:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest,org.odk.collect.android.recordwork.ConnectedRecordDiscoveryTest,org.odk.collect.android.recordwork.ConnectedStaleWorkRecoveryTest,org.odk.collect.android.recordwork.ConnectedRecoveryUiDenialTest,org.odk.collect.android.recordwork.ExplicitMappingAuthorizationDeviceTest \
-  --no-daemon --stacktrace
-
-# Gradle's first invocation installed both test and target APKs. Discover the
-# installed instrumentation component; never guess a launcher/package path.
+# Discover the actual installed instrumentation component.
 instrumentation="$(adb shell pm list instrumentation | tr -d '\r' |
   sed -n "s/^instrumentation:\([^ ]*\) (target=${APP_ID})$/\1/p" | head -n1)"
 if [[ -z "$instrumentation" ]]; then
   echo "::error::Expected app instrumentation was not installed"
   exit 1
 fi
+
+# Host curl alone is insufficient: a healthy nginx/backend may still be
+# unreachable from the emulator's 10.0.2.2 gateway. Test the actual
+# application process, TLS trust and IP SAN using the existing read-only
+# health test. Do not export raw test output or retry a TLS/auth/assertion
+# failure. A single guest-runtime reboot is allowed strictly before any
+# stateful suite, and only for a classified connection refusal.
+emulator_https_preflight() {
+  local output status=0
+  local health_method=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest#emulatorCallsRealBackendWithExplicitEphemeralCaAndDefaultHostnameVerification
+  output="$(adb shell am instrument -w -e class "$health_method" "$instrumentation" 2>&1)" || status=$?
+  if [[ "$status" == 0 ]] && grep -Eq '^OK \(1 test\)' <<<"$output" &&
+     ! grep -Eq '^FAILURES|^INSTRUMENTATION_FAILED' <<<"$output"; then
+    echo "U06_EMULATOR_HTTPS_PREFLIGHT state=UP"
+    return 0
+  fi
+  if grep -Eq '^Tests run: 1,[[:space:]]*Failures: 1' <<<"$output" &&
+     grep -Fq 'java.net.ConnectException: Failed to connect to /10.0.2.2:8443' <<<"$output"; then
+    echo "U06_EMULATOR_HTTPS_PREFLIGHT state=CONNECT_REFUSED"
+    return 42
+  fi
+  echo "::error::U06_EMULATOR_HTTPS_PREFLIGHT state=OTHER_FAILURE"
+  return 1
+}
+
+host_health initial-instrumentation
+if emulator_https_preflight; then
+  :
+else
+  preflight_status=$?
+  if [[ "$preflight_status" != 42 ]]; then
+    exit "$preflight_status"
+  fi
+  # Confirm that the host side is still healthy; if not, do not classify
+  # this as a guest-runtime issue. Never switch endpoints or weaken TLS.
+  host_health before-emulator-network-recovery
+  echo "U06_EMULATOR_NETWORK_RECOVERY: single pre-stateful reboot"
+  adb reboot
+  timeout 180 adb wait-for-device
+  boot_ready=false
+  for attempt in $(seq 1 120); do
+    if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] &&
+       adb shell cmd package path "$APP_ID" 2>/dev/null | grep -q '^package:'; then
+      boot_ready=true
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$boot_ready" != true ]]; then
+    echo "::error::Emulator did not recover after pre-stateful network reboot"
+    exit 1
+  fi
+  adb shell svc power stayon true
+  adb shell settings put system screen_off_timeout 2147483647
+  prepare_ui_device
+  host_health after-emulator-network-recovery
+  emulator_https_preflight
+fi
+
+# ALL original tests still execute once; no live stateful test is retried.
+./gradlew :collect_app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest,org.odk.collect.android.recordwork.ConnectedRecordDiscoveryTest,org.odk.collect.android.recordwork.ConnectedStaleWorkRecoveryTest,org.odk.collect.android.recordwork.ConnectedRecoveryUiDenialTest,org.odk.collect.android.recordwork.ExplicitMappingAuthorizationDeviceTest \
+  --no-daemon --stacktrace
 
 run_one() {
   local method="$1"

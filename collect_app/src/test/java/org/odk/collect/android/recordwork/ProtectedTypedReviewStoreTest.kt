@@ -6,6 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import java.io.File
 
 class ProtectedTypedReviewStoreTest {
@@ -154,7 +159,10 @@ class ProtectedTypedReviewStoreTest {
     @Test fun explicitNativeWorkingPackageIsEncryptedBoundAndRequiredForRecovery() =
         explicitReceiptScenario(freezePackage = true)
 
-    private fun explicitReceiptScenario(freezePackage: Boolean) {
+    @Test fun explicitNativeWorkingPackageTimeoutNeverResends() =
+        explicitReceiptScenario(freezePackage = true, dispatchTimeout = true)
+
+    private fun explicitReceiptScenario(freezePackage: Boolean, dispatchTimeout: Boolean = false) {
         org.javarosa.model.xform.XFormsModule().registerModule()
         val xml = """
             <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms">
@@ -172,7 +180,7 @@ class ProtectedTypedReviewStoreTest {
         fun id(n: Long) = java.util.UUID(0, n).toString()
         val verifier = ExplicitMappingAuthorizationVerifier
         val identity = ExplicitMappingAuthorizationVerifier.Identity(
-            id(1), id(2), work, id(4), source, target, id(7), id(8), instance,
+            id(1), ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, work, id(4), source, target, id(7), id(8), instance,
             sourceHash, oldHash, newHash, "d".repeat(64), "synthetic-key",
             1790000000, 1790000001, 1790000060)
         val manifest = ExplicitMappingManifest(work, source, target, oldHash, newHash,
@@ -194,10 +202,10 @@ class ProtectedTypedReviewStoreTest {
         val allow = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> false }
         fun provenance() = ProtectedExplicitReceiptStore(disk.root, cipher)
         fun record(r: ExplicitMappingRestrictedDeliveryVerifier.Receipt = receipt) =
-            provenance().record(b, id(2), envelope, r, r, expected, keys.public, 1790000002, allow)
+            provenance().record(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, r, r, expected, keys.public, 1790000002, allow)
         fun recover(binding: QuarantinedWorkDraft = b,
                     veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
-            provenance().recover(binding, id(2), envelope, receipt, receipt, expected, keys.public, 1790000002, veto)
+            provenance().recover(binding, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected, keys.public, 1790000002, veto)
         val file = File(disk.root, "recordwork-drafts/$project/$work/explicit-v2-receipt.aesgcm")
         org.junit.Assert.assertNull(recover())
         val partial = File(file.parentFile, ".explicit-receipt-crash.pending")
@@ -228,12 +236,12 @@ class ProtectedTypedReviewStoreTest {
             xml, scope, answers, b.copy(targetFormVersionId = id(13))))
         val commitment = ExplicitMappingRestrictedDeliveryVerifier.commitment(envelope, receipt, answers)
         fun saveCheckpoint(values: Map<String, String> = answers, digest: String = commitment) =
-            provenance().checkpoint(b, id(2), envelope, receipt, receipt, expected, keys.public,
+            provenance().checkpoint(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected, keys.public,
                 1790000002, allow, xml, values, digest)
         fun recoverCheckpoint(digest: String = commitment,
                               veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow,
                               serialize: Boolean = false) =
-            provenance().recoverCheckpoint(b, id(2), envelope, receipt, receipt, expected, keys.public,
+            provenance().recoverCheckpoint(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected, keys.public,
                 1790000002, veto, xml, digest, serialize)
         org.junit.Assert.assertNull(recoverCheckpoint())
         val incomplete = File(file.parentFile, ".explicit-values-crash.pending")
@@ -242,7 +250,7 @@ class ProtectedTypedReviewStoreTest {
         val deliveryFrame = ExplicitMappingRestrictedDeliveryVerifier.wireFrame(envelope, receipt, answers)
         fun saveFrame(bytes: ByteArray = deliveryFrame,
                       veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
-            provenance().checkpointFrame(b, id(2), envelope, receipt, receipt, expected, keys.public,
+            provenance().checkpointFrame(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected, keys.public,
                 1790000002, veto, xml, bytes, commitment)
         rejects { saveFrame(deliveryFrame + byteArrayOf(0)) }
         rejects { saveFrame(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
@@ -266,7 +274,7 @@ class ProtectedTypedReviewStoreTest {
         assertTrue(checkpointFile.isFile)
         val originalCiphertext = checkpointFile.readBytes()
         fun workingSave(revision: String?, previous: Map<String, String>, next: Map<String, String>) =
-            provenance().rehearseWorkingSave(b, id(2), envelope, receipt, receipt, expected,
+            provenance().rehearseWorkingSave(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected,
                 keys.public, 1790000002, allow, xml, commitment, revision, previous, next)
         val edited = mapOf(path to "43")
         val secondEdit = mapOf(path to "44")
@@ -275,11 +283,11 @@ class ProtectedTypedReviewStoreTest {
         rejects { workingSave(null, answers, mapOf(path to "invalid integer")) }
         assertFalse(workingFile.exists())
         fun admission(veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
-            provenance().rehearseEditorAdmission(b, id(2), envelope, receipt, receipt, expected,
+            provenance().rehearseEditorAdmission(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected,
                 keys.public, 1790000002, veto, xml, commitment)
         fun edit(revision: String?, field: String = path, value: String = "43",
                  veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
-            provenance().rehearseEditorFieldSave(b, id(2), envelope, receipt, receipt, expected,
+            provenance().rehearseEditorFieldSave(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected,
                 keys.public, 1790000002, veto, xml, commitment, revision, field, value)
         val initialAdmission = admission()
         org.junit.Assert.assertNull(initialAdmission.workingRevision)
@@ -311,7 +319,7 @@ class ProtectedTypedReviewStoreTest {
         val currentRevision = requireNotNull(workingSave(thirdRevision, edited, secondEdit).workingRevision)
         assertFalse(secondRevision == currentRevision)
         fun recoverRevision(veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow) =
-            provenance().rehearseWorkingRecovery(b, id(2), envelope, receipt, receipt, expected,
+            provenance().rehearseWorkingRecovery(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected,
                 keys.public, 1790000002, veto, xml, commitment)
         val recoveredRevision = recoverRevision()
         assertEquals(currentRevision, recoveredRevision.workingRevision)
@@ -323,13 +331,13 @@ class ProtectedTypedReviewStoreTest {
         val attemptId = id(21)
         fun wire(values: Map<String, String>, attempt: String = attemptId): String {
             val nativeEvidence = requireNotNull(ExplicitMappingNativeSerializationProbe.inspect(xml, scope, values, b))
-            return ProtectedWireCommitment.compute(id(2), mapping.intendedActorId, work,
+            return ProtectedWireCommitment.compute(ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, mapping.intendedActorId, work,
                 source, target, attempt, b.reservedInstanceId, RecordWorkType.AMENDMENT, nativeEvidence)
         }
         fun recoverWire(digest: String = wire(secondEdit), attempt: String = attemptId,
                         veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow,
                         revision: String = currentRevision) =
-            provenance().rehearseWorkingSubmission(b, id(2), envelope, receipt, receipt,
+            provenance().rehearseWorkingSubmission(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt,
                 expected, keys.public, 1790000002, veto, xml, commitment, revision, attempt, digest)
         val recoveredWire = recoverWire()
         assertEquals("RECOVERED_EXPLICIT_WORKING_WIRE_NO_AUTHORITY", recoveredWire.state)
@@ -387,15 +395,15 @@ class ProtectedTypedReviewStoreTest {
         val packageFile = File(area, "protected-explicit-package.aesgcm")
         fun pending(revision: String = currentRevision, digest: String = wire(secondEdit)) =
             if (freezePackage) provenance().rehearsePendingWorkingPackage(
-                b, id(2), envelope, receipt, receipt, expected, keys.public, 1790000002, allow,
+                b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected, keys.public, 1790000002, allow,
                 xml, commitment, revision, attemptId, digest)
             else provenance().rehearsePendingCompletion(
-                b, id(2), envelope, receipt, receipt, expected, keys.public, 1790000002, allow,
+                b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, receipt, expected, keys.public, 1790000002, allow,
                 xml, commitment, revision, attemptId, digest)
         fun preparedRecovery(revision: String = currentRevision, digest: String = wire(secondEdit),
                              attempt: String = attemptId) =
             provenance().rehearsePreparedWorkingPackageRecovery(
-                b, id(2), envelope, receipt, revision, attempt, digest)
+                b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, revision, attempt, digest)
         // A crashed package publication by itself is already a conservative
         // attempt marker. Never overwrite it, recover it as a valid package,
         // fall back to the legacy path, or admit further edits.
@@ -446,8 +454,8 @@ class ProtectedTypedReviewStoreTest {
         rejects { pending() }
         fun reconcile(revision: String = currentRevision, attempt: String = attemptId,
                       digest: String = wire(secondEdit), response: Boolean = true) =
-            provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt, revision, attempt, digest) { query ->
-                assertEquals(id(2), query.serverProjectId)
+            provenance().rehearseCompletionRecovery(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt, revision, attempt, digest) { query ->
+                assertEquals(ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, query.serverProjectId)
                 assertEquals(mapping.intendedActorId, query.actorId)
                 assertEquals(work, query.workId)
                 assertEquals(receipt, query.receipt)
@@ -469,7 +477,7 @@ class ProtectedTypedReviewStoreTest {
         fun deniedBeforeOracle() {
             var contacted = false
             rejects {
-                provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
+                provenance().rehearseCompletionRecovery(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt,
                     currentRevision, attemptId, wire(secondEdit)) {
                     contacted = true
                     true
@@ -504,7 +512,7 @@ class ProtectedTypedReviewStoreTest {
             rejects { preparedRecovery() }
             var contacted = false
             rejects {
-                provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
+                provenance().rehearseCompletionRecovery(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt,
                     currentRevision, attemptId, wire(secondEdit)) {
                     contacted = true
                     true
@@ -520,10 +528,84 @@ class ProtectedTypedReviewStoreTest {
             assertTrue(packageFile.delete())
         }
 
+        // The sender must consume the retained exact native bytes, outside
+        // the component monitor, only after a durable one-shot dispatch latch.
+        val sendStarted = File(area, "protected-explicit-send-started.aesgcm")
+        val remote = mock<ProtectedAttemptRemoteClient>()
+        var dispatchCalls = 0
+        var sentBytes: ByteArray? = null
+        doAnswer { invocation ->
+            dispatchCalls++
+            assertTrue(sendStarted.isFile && sendStarted.length() >= 30)
+            assertFalse(Thread.holdsLock(ProtectedDraftComponentLock.monitor))
+            val query = invocation.getArgument<ProtectedExplicitReceiptStore.CompletionQuery>(1)
+            val nativeBytes = invocation.getArgument<ByteArray>(2)
+            sentBytes = nativeBytes
+            val recomputed = ProtectedWireCommitment.compute(ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, mapping.intendedActorId, work,
+                source, target, attemptId, b.reservedInstanceId, RecordWorkType.AMENDMENT,
+                ProtectedAttemptedPackageEvidence(nativeBytes.size, verifier.sha256(nativeBytes), emptyList()))
+            assertEquals(wire(secondEdit), recomputed)
+            assertEquals(recomputed, query.wireCommitment)
+            assertEquals(receipt, query.receipt)
+            assertTrue(String(nativeBytes, Charsets.UTF_8).contains("<age>44</age>"))
+            if (dispatchTimeout) throw java.net.SocketTimeoutException("synthetic dispatch timeout")
+            null
+        }.whenever(remote).sendSyntheticExplicitPackage(eq(b), any(), any())
+        fun dispatch(revision: String = currentRevision, digest: String = wire(secondEdit),
+                     now: Long = 1790000002,
+                     veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto = allow,
+                     expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt = receipt) =
+            provenance().rehearseSyntheticHttpsPreparedSubmission(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt,
+                expectedReceipt, expected, keys.public, now, veto, revision, attemptId, digest, remote)
+        rejects { dispatch(revision = secondRevision) }
+        rejects { dispatch(digest = wire(edited)) }
+        rejects { dispatch(now = 1790000121) }
+        rejects { dispatch(veto = ExplicitMappingAuthorizationVerifier.ConsentBoundVeto { _, _, _ -> true }) }
+        rejects { dispatch(expectedReceipt = receipt.copy(requestId = id(13))) }
+        assertFalse(sendStarted.exists())
+        assertEquals(0, dispatchCalls)
+        if (freezePackage) {
+            val encrypted = requireNotNull(packageCiphertext)
+            packageFile.writeBytes(changed(encrypted))
+            rejects { dispatch() }
+            packageFile.writeBytes(encrypted)
+            assertTrue(packageFile.delete())
+            rejects { dispatch() }
+            packageFile.writeBytes(encrypted)
+            // Crash between exclusive creation and marker commit: even
+            // incomplete marker presence permanently refuses another dispatch.
+            sendStarted.writeBytes(byteArrayOf(1, 2))
+            rejects { dispatch() }
+            assertTrue(sendStarted.readBytes().contentEquals(byteArrayOf(1, 2)))
+            assertTrue(sendStarted.delete()) // disposable fixture reset only
+            assertEquals(0, dispatchCalls)
+            if (dispatchTimeout) {
+                rejects { dispatch() }
+            } else {
+                val ack = dispatch()
+                assertEquals("EXPLICIT_SYNTHETIC_ACK_RECONCILIATION_REQUIRED_NO_AUTHORITY", ack.state)
+                assertFalse(ack.canUpload || ack.canOpenEditor || ack.canFinalize || ack.canTransfer)
+            }
+            assertEquals(1, dispatchCalls)
+            assertTrue(requireNotNull(sentBytes).all { it == 0.toByte() })
+            assertTrue(sendStarted.isFile)
+            assertFalse(completedFile.exists())
+            val dispatchMarker = sendStarted.readBytes()
+            rejects { dispatch() } // new store object; never resend after either outcome
+            assertEquals(1, dispatchCalls)
+            assertTrue(dispatchMarker.contentEquals(sendStarted.readBytes()))
+            assertTrue(ProtectedSubmissionAttemptGuard.hasBoundAttempt(disk.root, b))
+        } else {
+            // Digest-only V2 pending receipts cannot publish or dispatch XML.
+            rejects { dispatch() }
+            assertFalse(sendStarted.exists())
+            assertEquals(0, dispatchCalls)
+        }
+
         // A response loss or a change while the oracle is executing must
         // never publish completion or clear the immutable pending latch.
         rejects {
-            provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
+            provenance().rehearseCompletionRecovery(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt,
                 currentRevision, attemptId, wire(secondEdit)) {
                 throw java.net.SocketTimeoutException("synthetic response loss")
             }
@@ -535,7 +617,7 @@ class ProtectedTypedReviewStoreTest {
         for ((retainedFile, original) in retainedFiles) {
             var contacted = false
             rejects {
-                provenance().rehearseCompletionRecovery(b, id(2), envelope, receipt,
+                provenance().rehearseCompletionRecovery(b, ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT, envelope, receipt,
                     currentRevision, attemptId, wire(secondEdit)) {
                     contacted = true
                     retainedFile.writeBytes(changed(original))
@@ -553,6 +635,8 @@ class ProtectedTypedReviewStoreTest {
         assertFalse(reconciled.canUpload)
         val completedCiphertext = completedFile.readBytes()
         assertEquals(reconciled, reconcile())
+        rejects { dispatch() }
+        assertEquals(if (freezePackage) 1 else 0, dispatchCalls)
         assertTrue(completedCiphertext.contentEquals(completedFile.readBytes()))
         assertTrue(pendingFile.exists())
         assertTrue(originalCiphertext.contentEquals(checkpointFile.readBytes()))

@@ -623,6 +623,102 @@ internal class ProtectedExplicitReceiptStore(
         }
     }
 
+    /**
+     * One-shot dispatch rehearsal of the retained V3 package to the disposable
+     * HTTPS acceptance fixture. An ambiguous or interrupted dispatch is
+     * reconciliation-only; even a successful HTTP response is not completion.
+     * No caller receives plaintext, an Instance, an editor or upload authority.
+     */
+    internal fun rehearseSyntheticHttpsPreparedSubmission(
+        binding: QuarantinedWorkDraft, serverProjectId: String,
+        envelope: ExplicitMappingAuthorizationVerifier.ConsentBoundEnvelope,
+        receipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expectedReceipt: ExplicitMappingRestrictedDeliveryVerifier.Receipt,
+        expected: ExplicitMappingAuthorizationVerifier.Expected,
+        trustedKey: PublicKey?, nowEpochSecond: Long,
+        veto: ExplicitMappingAuthorizationVerifier.ConsentBoundVeto?,
+        expectedRevision: String, attemptId: String, expectedWireCommitment: String,
+        client: ProtectedAttemptRemoteClient
+    ): Evidence {
+        require(org.odk.collect.android.BuildConfig.DEBUG &&
+            serverProjectId == ProtectedAttemptRemoteClient.SYNTHETIC_PROJECT)
+        verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+            expected, trustedKey, nowEpochSecond, veto)
+        val query = completionQuery(binding, serverProjectId, envelope, receipt, attemptId, expectedWireCommitment)
+        val dispatch = synchronized(ProtectedDraftComponentLock.monitor) {
+            val clear = verifiedCompletionMaterial(binding, envelope, receipt, query, expectedRevision,
+                requirePackage = true)
+            try {
+                val area = requireCompletionProvenance(binding, envelope, receipt, clear)
+                for (name in listOf(STARTED_DISPATCH, COMPLETED_COMPLETION)) {
+                    val marker = File(area, name)
+                    require(!marker.exists() && !Files.isSymbolicLink(marker.toPath())) {
+                        "Synthetic dispatch already attempted; reconcile only"
+                    }
+                }
+                val base = completionMaterial(binding, envelope, receipt, query, expectedRevision)
+                val xml = try {
+                    openPreparedDispatchXml(binding, query, File(area, PREPARED_PACKAGE), base, clear)
+                } finally { base.fill(0) }
+                try {
+                    // Recheck the active authorization and authenticated latch
+                    // before the one irreversible local dispatch decision.
+                    verify(binding, serverProjectId, envelope, receipt, expectedReceipt,
+                        expected, trustedKey, nowEpochSecond, veto)
+                    requireCompletionProvenance(binding, envelope, receipt, clear)
+                    writeCompletionMarker(binding, area, STARTED_DISPATCH, clear)
+                    clear to xml
+                } catch (failure: Throwable) {
+                    xml.fill(0)
+                    throw failure
+                }
+            } catch (failure: Throwable) {
+                clear.fill(0)
+                throw failure
+            }
+        }
+        try {
+            // No network under the component lock. No resend after timeout,
+            // HTTP conflict, crash, connection error or acknowledged response.
+            client.sendSyntheticExplicitPackage(binding, query, dispatch.second)
+            return synchronized(ProtectedDraftComponentLock.monitor) {
+                val current = verifiedCompletionMaterial(binding, envelope, receipt, query, expectedRevision,
+                    requirePackage = true)
+                try { require(MessageDigest.isEqual(current, dispatch.first)) } finally { current.fill(0) }
+                val area = requireCompletionProvenance(binding, envelope, receipt, dispatch.first)
+                requireCompletionMarker(binding, area, STARTED_DISPATCH, dispatch.first)
+                Evidence("EXPLICIT_SYNTHETIC_ACK_RECONCILIATION_REQUIRED_NO_AUTHORITY", expectedRevision)
+            }
+        } finally {
+            dispatch.second.fill(0)
+            dispatch.first.fill(0)
+        }
+    }
+
+    private fun openPreparedDispatchXml(
+        binding: QuarantinedWorkDraft, query: CompletionQuery, file: File,
+        base: ByteArray, expectedMarker: ByteArray
+    ): ByteArray {
+        require(file.isFile && file.canonicalFile == file.absoluteFile &&
+            !Files.isSymbolicLink(file.toPath()) && file.length() in 30..MAX_CHECKPOINT.toLong())
+        val sealed = file.readBytes()
+        try {
+            require(sealed.size in 30..MAX_CHECKPOINT)
+            val marker = preparedCompletionMaterial(base, ExplicitMappingAuthorizationVerifier.sha256(sealed))
+            try { require(MessageDigest.isEqual(marker, expectedMarker)) } finally { marker.fill(0) }
+            val xml = cipher.open(sealed, preparedPackageAad(binding, base))
+            try {
+                require(xml.size in 1..(MAX_CHECKPOINT - 30))
+                requirePreparedWire(binding, query, ProtectedAttemptedPackageEvidence(
+                    xml.size, ExplicitMappingAuthorizationVerifier.sha256(xml), emptyList()))
+                return xml
+            } catch (failure: Throwable) {
+                xml.fill(0)
+                throw failure
+            }
+        } finally { sealed.fill(0) }
+    }
+
     /** Internal synthetic HTTP contract adapter. The production server does
      * not expose this route; no UI or background caller is installed. */
     internal fun rehearseSyntheticHttpsCompletionRecovery(
@@ -1026,6 +1122,7 @@ internal class ProtectedExplicitReceiptStore(
         private const val PENDING_COMPLETION = "protected-explicit-pending.aesgcm"
         private const val COMPLETED_COMPLETION = "protected-explicit-completed.aesgcm"
         private const val PREPARED_PACKAGE = "protected-explicit-package.aesgcm"
+        private const val STARTED_DISPATCH = "protected-explicit-send-started.aesgcm"
         private const val MAX_CIPHER = 2048
         private const val MAX_CHECKPOINT = 2_100_000
         private const val VERIFIED_DELIVERY = "VERIFIED_RESTRICTED_DELIVERY_EVIDENCE_ONLY_NO_OPERATIONAL_GRANT"

@@ -13,6 +13,7 @@ internal object ProtectedSubmissionAttemptGuard {
         ".submitted-receipt-write", "protected-attempt-request.aesgcm",
         "protected-attempt-server.aesgcm", "protected-bound-receipt.aesgcm",
         "protected-explicit-package.aesgcm", "protected-explicit-pending.aesgcm",
+        "protected-explicit-send-started.aesgcm",
         "protected-explicit-completed.aesgcm")
     private val boundMarkers = markers.filter { it.startsWith("protected-") }
 

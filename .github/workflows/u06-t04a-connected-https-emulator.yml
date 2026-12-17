@@ -19,7 +19,7 @@ permissions:
 
 env:
   U08_ANDROID_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && '01499ecc2ddf333c181ebb3c4d934806f7133168' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'development') && '629509b3d3d2aa52b396ce0807d0efd3b3626b43' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
+  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && 'b2ba2bee0709bae310228674a0ca410bbbc512f3' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'development') && '629509b3d3d2aa52b396ce0807d0efd3b3626b43' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
 
 jobs:
   backend-build:
@@ -506,6 +506,8 @@ jobs:
         if: (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && matrix.ack-profile == 'bound-amendment-lost-response'
         run: |
           set -euo pipefail
+          test -f /tmp/u06-completion-bridge/ingress.interrupted
+          test "$(cat /tmp/u06-completion-bridge/retry.approved)" = READY_UNCHANGED
           test -f /tmp/u06-completion-bridge/device.passed
           for attempt in $(seq 1 120); do
             if test -f /tmp/u06-completion-bridge/backend.exit; then break; fi

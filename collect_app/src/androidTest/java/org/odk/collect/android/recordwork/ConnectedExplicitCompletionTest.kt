@@ -13,28 +13,170 @@ import org.mockito.kotlin.whenever
 import org.odk.collect.settings.SettingsProvider
 import org.odk.collect.settings.keys.ProjectKeys
 import org.odk.collect.shared.settings.Settings
-import java.net.URL
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
 import java.security.MessageDigest
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.util.Base64
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 
 /** Actual Android HTTPS acceptance and recovery against an isolated synthetic backend.
  * No production endpoint or historical answers; fixture metadata is a private CI-only file. */
 @RunWith(AndroidJUnit4::class)
 class ConnectedExplicitCompletionTest {
+    private val boundary = "u06SyntheticAndroidBoundary"
+
+    private fun privateFile(name: String) =
+        File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, name)
+
+    private fun readFixture(remove: Boolean): JSONObject {
+        val file = privateFile("u06_completion_fixture.json")
+        require(file.isFile && file.length() in 1L..8192L)
+        val f = JSONObject(file.readText())
+        require(f.getBoolean("deviceUpload") && f.getBoolean("requiresInterruptedIngress"))
+        if (remove) require(file.delete())
+        return f
+    }
+
+    private fun tlsContext(): SSLContext {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val certificate = assets.open("u06_t04a_ca.pem").use {
+            CertificateFactory.getInstance("X.509").generateCertificate(it)
+        }
+        val keys = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null)
+            setCertificateEntry("synthetic-completion-ca", certificate)
+        }
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(keys) }.trustManagers
+        return SSLContext.getInstance("TLS").apply { init(null, trust, null) }
+    }
+
+    private fun hex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun exactMultipart(f: JSONObject): ByteArray {
+        // Independently reconstruct the fixed synthetic fixture in both processes.
+        // Metadata is not historical answer values or a production authorization.
+        val xml = "<data id=\"m2_http_form\" version=\"2\"><meta><instanceID>" +
+            f.getString("instance") + "</instanceID><deprecatedID>" +
+            f.getString("sourceInstance") + "</deprecatedID></meta>" +
+            "<name>synthetic edited answer</name><followUpNote></followUpNote></data>"
+        val xmlBytes = xml.toByteArray(Charsets.UTF_8)
+        try {
+            assertEquals(f.getString("xmlSha256"), hex(MessageDigest.getInstance("SHA-256").digest(xmlBytes)))
+            return ("--$boundary\r\nContent-Disposition: form-data; " +
+                "name=\"xml_submission_file\"; filename=\"submission.xml\"\r\n" +
+                "Content-Type: text/xml\r\n\r\n" + xml + "\r\n--$boundary--\r\n")
+                .toByteArray(Charsets.UTF_8)
+        } finally {
+            xmlBytes.fill(0)
+        }
+    }
+
+    private fun exactBindingDigest(f: JSONObject, multipart: ByteArray): String {
+        val q = f.getJSONObject("query")
+        val identity = listOf(
+            f.getString("project"), f.getString("actor"), f.getString("work"),
+            f.getString("source"), f.getString("sourceInstance"), f.getString("target"),
+            f.getString("instance"), f.getString("grant"), f.getString("recommendation"),
+            f.getString("sourceXmlSha256"), f.getString("sourceXFormSha256"), f.getString("targetXFormSha256"),
+            q.getString("receiptId"), q.getString("requestId"), q.getString("attemptId"),
+            q.getString("wireSha256"), q.getString("envelopeSha256"), q.getString("signatureSha256")
+        ).joinToString("\n") + "\n"
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(identity.toByteArray(Charsets.UTF_8))
+        return hex(digest.digest(multipart))
+    }
+
+    private fun requireExactRetry(expected: String, f: JSONObject, multipart: ByteArray) {
+        require(expected.matches(Regex("[0-9a-f]{64}")) &&
+            expected == exactBindingDigest(f, multipart)) { "Synthetic retry binding changed" }
+    }
+
+    @Test
+    fun realHttpsInterruptsExplicitMultipartBeforeCommit() {
+        var phase = "FIXTURE"
+        try {
+            val f = readFixture(remove = false)
+            val marker = privateFile("u06_partial_package.sha256")
+            require(!marker.exists())
+            val multipart = exactMultipart(f)
+            try {
+                val q = f.getJSONObject("query")
+                val path = "/v1/projects/" + f.getString("project") +
+                    "/u06-synthetic-acceptance/" + f.getString("work")
+                // Explicit framing lets the ingress independently prove that
+                // body bytes arrived but not the announced complete length.
+                fun headers(headerLength: String): ByteArray =
+                    ("POST $path HTTP/1.1\r\n" +
+                        "Host: 10.0.2.2:8443\r\n" +
+                        "Authorization: Basic " + f.getString("syntheticBasic") + "\r\n" +
+                        "X-DataCollector-Attempt-Id: " + q.getString("attemptId") + "\r\n" +
+                        "X-U06-Synthetic-Receipt-Id: " + q.getString("receiptId") + "\r\n" +
+                        "X-U06-Synthetic-Partial-Header-Bytes: $headerLength\r\n" +
+                        "Content-Type: multipart/form-data; boundary=$boundary\r\n" +
+                        "Content-Length: " + multipart.size + "\r\n" +
+                        "Expect: 100-continue\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                val headerLength = headers("00000").size
+                val header = headers(headerLength.toString().padStart(5, '0'))
+                require(header.size == headerLength && multipart.size > 2)
+                phase = "TLS"
+                val tls = tlsContext()
+                Socket().use { raw ->
+                    raw.connect(InetSocketAddress("10.0.2.2", 8443), 10_000)
+                    (tls.socketFactory.createSocket(raw, "10.0.2.2", 8443, true) as SSLSocket).use { socket ->
+                        socket.soTimeout = 10_000
+                        // Validate both the per-run trusted CA and the IP SAN.
+                        socket.sslParameters = socket.sslParameters.apply {
+                            endpointIdentificationAlgorithm = "HTTPS"
+                        }
+                        socket.startHandshake()
+                        phase = "CONTINUE"
+                        val output = socket.outputStream
+                        output.write(header)
+                        output.flush()
+                        val reader = socket.inputStream.bufferedReader(Charsets.US_ASCII)
+                        assertEquals("HTTP/1.1 100 Continue", reader.readLine())
+                        var ended = false
+                        for (i in 0 until 8) {
+                            if (requireNotNull(reader.readLine()).isEmpty()) {
+                                ended = true
+                                break
+                            }
+                        }
+                        assertTrue(ended)
+                        phase = "PARTIAL"
+                        // Intentionally stop mid-body. Never write the rest of
+                        // the declared bytes or the closing multipart boundary.
+                        output.write(multipart, 0, multipart.size / 2)
+                        output.flush()
+                        Thread.sleep(500)
+                    }
+                }
+                phase = "MARKER"
+                // Private digest only; the restarted process must reconstruct
+                // the identical package and exact receipt/attempt/wire scope.
+                require(marker.createNewFile())
+                marker.writeText(exactBindingDigest(f, multipart), Charsets.US_ASCII)
+            } finally {
+                multipart.fill(0)
+            }
+        } catch (failure: Throwable) {
+            throw AssertionError("U06_EXPLICIT_INGRESS_FAILURE phase=$phase kind=" +
+                failure.javaClass.simpleName, failure)
+        }
+    }
+
     @Test
     fun realHttpsRecoversCommittedEvidenceAndRejectsWrongWireAndAccount() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val assets = instrumentation.context.assets
-        val fixtureFile = File(instrumentation.targetContext.filesDir, "u06_completion_fixture.json")
-        require(fixtureFile.isFile && fixtureFile.length() in 1L..8192L)
-        val f = JSONObject(fixtureFile.readText())
-        require(fixtureFile.delete() && f.getBoolean("deviceUpload"))
+        val f = readFixture(remove = true)
         val q = f.getJSONObject("query")
         val project = f.getString("project")
         val work = f.getString("work")
@@ -54,16 +196,7 @@ class ConnectedExplicitCompletionTest {
             ProtectedExplicitReceiptStore.CompletionQuery(project, f.getString("actor"), work,
                 receipt, q.getString("attemptId"), wire, q.getString("envelopeSha256"),
                 q.getString("signatureSha256"))
-        val certificate = assets.open("u06_t04a_ca.pem").use {
-            CertificateFactory.getInstance("X.509").generateCertificate(it)
-        }
-        val keys = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            load(null)
-            setCertificateEntry("synthetic-completion-ca", certificate)
-        }
-        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-            .apply { init(keys) }.trustManagers
-        val tls = SSLContext.getInstance("TLS").apply { init(null, trust, null) }
+        val tls = tlsContext()
         val provider = mock<SettingsProvider>()
         val values = mock<Settings>()
         whenever(provider.getUnprotectedSettings(project)).thenReturn(values)
@@ -87,21 +220,36 @@ class ConnectedExplicitCompletionTest {
             fail("Unsubmitted work must not recover completion")
         } catch (e: ProtectedAttemptHttpException) { assertEquals(409, e.code) }
 
-        // Independently reconstruct the fixed synthetic fixture. The bridge
-        // contains metadata and digests only, never historical answer values.
-        val xml = "<data id=\"m2_http_form\" version=\"2\"><meta><instanceID>" +
-            f.getString("instance") + "</instanceID><deprecatedID>" +
-            f.getString("sourceInstance") + "</deprecatedID></meta>" +
-            "<name>synthetic edited answer</name><followUpNote></followUpNote></data>"
-        val xmlBytes = xml.toByteArray(Charsets.UTF_8)
-        val xmlDigest = MessageDigest.getInstance("SHA-256").digest(xmlBytes)
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        assertEquals(f.getString("xmlSha256"), xmlDigest)
-        val boundary = "u06SyntheticAndroidBoundary"
-        val multipart = ("--$boundary\r\nContent-Disposition: form-data; " +
-            "name=\"xml_submission_file\"; filename=\"submission.xml\"\r\n" +
-            "Content-Type: text/xml\r\n\r\n" + xml + "\r\n--$boundary--\r\n")
-            .toByteArray(Charsets.UTF_8)
+        val multipart = exactMultipart(f)
+        val marker = privateFile("u06_partial_package.sha256")
+        require(marker.isFile && marker.length() == 64L)
+        val interruptedBinding = marker.readText(Charsets.US_ASCII)
+        require(marker.delete())
+        // Exercise the same local retry guard with changed bytes and attempt
+        // metadata. These negatives must never open an upload connection.
+        val changed = multipart.copyOf()
+        changed[changed.lastIndex] = (changed.last().toInt() xor 1).toByte()
+        try {
+            try {
+                requireExactRetry(interruptedBinding, f, changed)
+                fail("Changed multipart must not retry")
+            } catch (_: IllegalArgumentException) {
+                // Expected fail-closed local binding.
+            }
+        } finally {
+            changed.fill(0)
+        }
+        val changedAttempt = JSONObject(f.toString())
+        changedAttempt.getJSONObject("query").put("attemptId", "00000000-0000-4000-8000-000000000000")
+        try {
+            requireExactRetry(interruptedBinding, changedAttempt, multipart)
+            fail("Changed attempt must not retry")
+        } catch (_: IllegalArgumentException) {
+            // Expected fail-closed local binding.
+        }
+        requireExactRetry(interruptedBinding, f, multipart)
+        // Only this explicit test invocation retries, after the fixture JVM
+        // independently proved READY and the original attempt remained unaccepted.
         val upload = URL("$base/u06-synthetic-acceptance/$work").openConnection() as HttpsURLConnection
         try {
             upload.sslSocketFactory = tls.socketFactory
@@ -127,7 +275,6 @@ class ConnectedExplicitCompletionTest {
         } finally {
             upload.disconnect()
             multipart.fill(0)
-            xmlBytes.fill(0)
         }
         assertTrue(client.inspectSyntheticExplicitCompletion(binding, query()))
         assertTrue(client.inspectSyntheticExplicitCompletion(binding, query()))

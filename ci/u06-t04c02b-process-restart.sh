@@ -138,6 +138,7 @@ run_one() {
     grep -Eo 'U06_NATIVE_POST_FAILURE phase=(SETUP|UNCONFIRMED_UI|CONFIRM_UI|POST|ACK|RECONCILE|RECONCILIATION_INSPECTION|COMPLETION_EVIDENCE|RECOVERED_RECEIPT|REPLAY|ORACLE) line=-?[0-9]+' <<<"$output" | sort -u || true
     grep -Eo 'U06_LOST_ACK_FAILURE phase=(SETUP|POST|REMOTE_COMMIT|ORACLE|UNCONFIRMED_UI|RECOVER|PRESERVE) line=-?[0-9]+' <<<"$output" | sort -u || true
     grep -Eo 'U08_BOUND_FAILURE kind=(AssertionError|IllegalArgumentException|IllegalStateException|IOException|SecurityException|OtherException) origin=[A-Za-z0-9_$]+:[A-Za-z0-9_$<>]+:-?[0-9]+ signal=(UNCLASSIFIED|U08_HTTP_STATUS [0-9]{3}|U08_RESPONSE_MEDIA_TYPE|U08_RESPONSE_CACHE_POLICY|U08_ATTEMPT_JSON_SHAPE|U08_STATUS_JSON_SHAPE)' <<<"$output" | sort -u || true
+    grep -Eo 'U06_EXPLICIT_INGRESS_FAILURE phase=(FIXTURE|TLS|CONTINUE|PARTIAL|MARKER) kind=[A-Za-z0-9_]{1,64}' <<<"$output" | sort -u || true
     exit 1
   fi
   echo "Android instrumentation phase ${method}: PASS"
@@ -178,19 +179,28 @@ from pathlib import Path
 f = json.loads(Path('/tmp/u06-completion-bridge/fixture.json').read_text())
 port = f['port']
 assert type(port) is int and 1024 <= port <= 65535
-assert f['deviceUpload'] is True
+assert f['deviceUpload'] is True and f['requiresInterruptedIngress'] is True
 assert f['project'] == '00000000-0000-0000-0000-000000000099'
 assert str(uuid.UUID(f['work'])) == f['work']
 p = Path('/tmp/u06-t04a-tls/nginx.conf')
 s = p.read_text()
 marker = 'location / {'
-assert s.count(marker) == 1
-routes = ''.join(f'''location = /v1/projects/{f["project"]}/u06-synthetic-{route}/{f["work"]} {{
+assert s.count(marker) == 1 and s.count('http {') == 1
+# No IDs, credentials, answer bytes, query strings or URI are logged.
+# Observe the incomplete request only on the exact disposable acceptance route.
+s = s.replace('http {', '''http {
+    log_format u06_explicit_ingress '$http_x_u06_synthetic_partial_header_bytes $status $request_length $http_content_length $upstream_status';''')
+routes = ''
+for route in ('acceptance', 'completion'):
+    ingress = ('access_log /tmp/u06-explicit-ingress.log u06_explicit_ingress;\n'
+               '        proxy_request_buffering on;' if route == 'acceptance' else '')
+    routes += f'''location = /v1/projects/{f["project"]}/u06-synthetic-{route}/{f["work"]} {{
+        {ingress}
         proxy_pass http://127.0.0.1:{port};
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;
       }}
-      ''' for route in ('acceptance', 'completion'))
+      '''
 p.write_text(s.replace(marker, routes + marker))
 PY
   docker exec u06-t04a-tls nginx -t
@@ -201,8 +211,51 @@ PY
   adb shell -T "run-as $APP_ID sh -c 'umask 077; cat > files/u06_completion_fixture.json'" \
     < /tmp/u06-completion-bridge/fixture.json
   adb shell run-as "$APP_ID" test -s files/u06_completion_fixture.json
+  run_one realHttpsInterruptsExplicitMultipartBeforeCommit \
+    org.odk.collect.android.recordwork.ConnectedExplicitCompletionTest
+  adb shell run-as "$APP_ID" test -s files/u06_partial_package.sha256
+  # Confirm actual body bytes arrived at the buffering ingress and that the
+  # advertised full body did not. No upstream request was admitted.
+  python3 - <<'PY'
+import subprocess, time
+rows = []
+for _ in range(25):
+    result = subprocess.run(['docker', 'exec', 'u06-t04a-tls', 'cat', '/tmp/u06-explicit-ingress.log'],
+                            capture_output=True, text=True)
+    if result.returncode == 0:
+        rows = [line.split() for line in result.stdout.splitlines()
+                if line.split() and line.split()[0].isdigit()]
+        if rows:
+            break
+    time.sleep(0.2)
+assert len(rows) == 1 and len(rows[0]) == 5, 'Missing or duplicate partial ingress observation'
+header, status, received, declared, upstream = rows[0]
+assert status in ('400', '499'), 'Incomplete ingress was not aborted'
+assert upstream == '-', 'Incomplete request reached an upstream'
+header, received, declared = int(header), int(received), int(declared)
+assert header > 0 and declared > 2 and header < received < header + declared, 'No genuine truncated request body'
+assert received - header == declared // 2, 'Observed body prefix differs from the device test'
+print('U06_EXPLICIT_PARTIAL_INGRESS_PASS')
+PY
+  touch /tmp/u06-completion-bridge/ingress.interrupted
+  # The fixture JVM checks its own PostgreSQL state and releases its
+  # test-classpath-only ingress barrier. Never retry before that approval.
+  for attempt in $(seq 1 60); do
+    if test -f /tmp/u06-completion-bridge/retry.approved; then break; fi
+    if test -f /tmp/u06-completion-bridge/backend.exit; then
+      echo "::error::Synthetic pending-state oracle failed before explicit retry"
+      exit 1
+    fi
+    sleep 0.5
+  done
+  test "$(cat /tmp/u06-completion-bridge/retry.approved)" = READY_UNCHANGED
+  echo "U06_EXPLICIT_PENDING_STATE_UNCHANGED"
+  adb shell am force-stop "$APP_ID"
   run_one realHttpsRecoversCommittedEvidenceAndRejectsWrongWireAndAccount \
     org.odk.collect.android.recordwork.ConnectedExplicitCompletionTest
+  adb shell run-as "$APP_ID" test ! -e files/u06_completion_fixture.json
+  adb shell run-as "$APP_ID" test ! -e files/u06_partial_package.sha256
+  echo "U06_EXPLICIT_BOUND_RETRY_AFTER_RESTART_PASS"
   touch /tmp/u06-completion-bridge/device.passed
 fi
 run_one phaseOneWriteOnlyEncryptedNoBackupCiphertext

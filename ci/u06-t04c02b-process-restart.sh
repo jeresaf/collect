@@ -69,6 +69,13 @@ diagnose_exit() {
     else
       echo "U06_FAILURE_TLS_CONTAINER state=UNAVAILABLE"
     fi
+    # The bridge's private Maven log is never retained or printed. Emit only
+    # fixed stage labels and sanitized exception class/source line diagnostic.
+    local native_log=/tmp/u06-native-completion-bridge/backend.log
+    if [[ -s "$native_log" ]]; then
+      grep -E '^U06_NATIVE_BACKEND_PHASE (START|FIXTURE_READY|PROPOSAL_VERIFIED|BOUND|DEVICE_RECOVERED)$' "$native_log" || true
+      grep -E '^U06_NATIVE_BACKEND_FAILURE kind=[A-Za-z0-9_]{1,64} line=-?[0-9]+$' "$native_log" | sort -u || true
+    fi
   fi
   return "$status"
 }

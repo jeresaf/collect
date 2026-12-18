@@ -110,5 +110,24 @@ internal object ExplicitNewImageApproval {
         Evidence(BLOCKED)
     }
 
+    /**
+     * Separate native target + signature candidate. Mapped paths must come
+     * from the independently authenticated parent V2 scalar manifest. Check
+     * the same signed bytes and live vetoes again after native parsing.
+     */
+    fun inspectTarget(envelope: Envelope?, expected: Expected?, trustedKey: PublicKey?,
+                      now: Long, actualImage: ByteArray, targetXForm: String,
+                      manifestScalarPaths: Set<String>, veto: CurrentVeto?): Evidence {
+        if (inspect(envelope,expected,trustedKey,now,actualImage,veto).state != VERIFIED)
+            return Evidence(BLOCKED)
+        val scope = expected ?: return Evidence(BLOCKED)
+        if (!ExplicitNewImageTargetProbe.accepts(targetXForm,scope.binding.targetXFormSha256,
+                scope.binding.target,scope.path,manifestScalarPaths.toSet()))
+            return Evidence(BLOCKED)
+        if (inspect(envelope,expected,trustedKey,now,actualImage,veto).state != VERIFIED)
+            return Evidence(BLOCKED)
+        return Evidence("VERIFIED_NEW_IMAGE_TARGET_AND_SIGNATURE_EVIDENCE_ONLY_NO_AUTHORITY")
+    }
+
     fun sha256(bytes: ByteArray): String = ExplicitMappingAuthorizationVerifier.sha256(bytes)
 }

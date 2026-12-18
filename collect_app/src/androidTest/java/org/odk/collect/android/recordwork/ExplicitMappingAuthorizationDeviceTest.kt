@@ -107,4 +107,51 @@ class ExplicitMappingAuthorizationDeviceTest {
         assertEquals(blocked,ExplicitNewImageApproval.inspect(env,expected.copy(binding=b.copy(receipt=uuid(10))),
             key,1790000002,png) { _, _ -> false }.state)
     }
+
+    @Test
+    fun platformChecksExactBlankNativeImageTargetWithoutGrantingRights() {
+        val xml = """
+            <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms">
+              <h:head><h:title>New image candidate</h:title><model>
+                <instance><data id="household" version="2"><meta><instanceID/><deprecatedID/></meta><name/><photo/></data></instance>
+                <bind nodeset="/data/meta/instanceID" type="string"/>
+                <bind nodeset="/data/meta/deprecatedID" type="string"/>
+                <bind nodeset="/data/name" type="string"/>
+                <bind nodeset="/data/photo" type="binary"/>
+              </model></h:head>
+              <h:body><input ref="/data/name"><label>Name</label></input>
+                <upload ref="/data/photo" mediatype="image/*"><label>New photo</label></upload>
+              </h:body>
+            </h:html>
+        """.trimIndent()
+        val target = UUID(0, 3)
+        fun check(candidate: String) = ExplicitNewImageTargetProbe.accepts(candidate,
+            ExplicitNewImageApproval.sha256(candidate.toByteArray(Charsets.UTF_8)),target,
+            "/data/photo",setOf("/data/name"))
+        assertEquals(true,check(xml))
+        assertFalse(check(xml.replace("<photo/>","<photo>old.jpg</photo>")))
+        assertFalse(check(xml.replace("image/*","audio/*")))
+        assertFalse(check(xml.replace("""type="binary"""","""type="binary" readonly="true()"""")))
+        assertFalse(ExplicitNewImageTargetProbe.accepts(xml,"0".repeat(64),target,
+            "/data/photo",setOf("/data/name")))
+        fun uuid(n: Long) = UUID(0,n)
+        val binding = ExplicitNewImageInventory.Binding(uuid(1),uuid(2),uuid(3),uuid(4),uuid(5),uuid(6),uuid(7),
+            "uuid:" + uuid(8),"uuid:" + uuid(9),ExplicitNewImageApproval.sha256(xml.toByteArray(Charsets.UTF_8)),
+            "b".repeat(64),"c".repeat(64),"d".repeat(64))
+        val scope = ExplicitNewImageApproval.Scope(UUID.fromString("00000000-0000-0000-0000-000000000012"),
+            "45ed8c64c470fa76953fd4d02bbd431ea737ecd8c629e24cead17d5a08556a5e","1".repeat(64),"2".repeat(64),
+            "06e3fd8fda29bb60ab59557de61edb0aecdb231134be30e75b455f8e1b792fa9",1790000001,1790000060)
+        val env = ExplicitNewImageApproval.Envelope(scope,"OdOkZ_OBoo5nvvuZqbNqiFY76A-zAfNhIrEx7tREUaIPNv6sd8F_e7ZV5Ggo91zxTD330Ij9aooUwB24L7QjDw")
+        val expected = ExplicitNewImageApproval.Expected(binding,"/data/photo","image/png",
+            "efcdf5db714395ca91497758820074fe55c64133bb628d14a80e60137f498ec7","06e3fd8fda29bb60ab59557de61edb0aecdb231134be30e75b455f8e1b792fa9","4".repeat(64),1790000000,1790000090)
+        val key = requireNotNull(ExplicitMappingAuthorizationVerifier.importPublicKey(Base64.getDecoder()
+            .decode("MCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=")))
+        val bytes = byteArrayOf(0x89.toByte(),0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4)
+        val proof = ExplicitNewImageApproval.inspectTarget(env,expected,key,1790000002,bytes,xml,setOf("/data/name")) { _, _ -> false }
+        assertEquals("VERIFIED_NEW_IMAGE_TARGET_AND_SIGNATURE_EVIDENCE_ONLY_NO_AUTHORITY",proof.state)
+        assertFalse(proof.canTransfer || proof.canUpload)
+        assertEquals("BLOCKED_NEW_IMAGE_APPROVAL_EVIDENCE",
+            ExplicitNewImageApproval.inspectTarget(env,expected,key,1790000002,bytes,
+                xml.replace("New photo","Changed"),setOf("/data/name")) { _, _ -> false }.state)
+    }
 }

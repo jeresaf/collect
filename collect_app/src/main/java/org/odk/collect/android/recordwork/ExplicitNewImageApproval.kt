@@ -129,5 +129,24 @@ internal object ExplicitNewImageApproval {
         return Evidence("VERIFIED_NEW_IMAGE_TARGET_AND_SIGNATURE_EVIDENCE_ONLY_NO_AUTHORITY")
     }
 
+    /** Full content decode is separate from earlier framing evidence. */
+    fun inspectDecodedTarget(envelope: Envelope?, expected: Expected?, trustedKey: PublicKey?,
+                             now: Long, actualImage: ByteArray, targetXForm: String,
+                             manifestScalarPaths: Set<String>, veto: CurrentVeto?): Evidence {
+        if (actualImage.size !in 12..ExplicitNewImageContentProfile.MAX_BYTES) return Evidence(BLOCKED)
+        val snapshot = actualImage.copyOf()
+        return try {
+            if (inspectTarget(envelope,expected,trustedKey,now,snapshot,targetXForm,manifestScalarPaths,veto).state !=
+                "VERIFIED_NEW_IMAGE_TARGET_AND_SIGNATURE_EVIDENCE_ONLY_NO_AUTHORITY") return Evidence(BLOCKED)
+            if (ExplicitNewImageContent.inspect(requireNotNull(expected).mime,snapshot) == null ||
+                inspect(envelope,expected,trustedKey,now,snapshot,veto).state != VERIFIED) return Evidence(BLOCKED)
+            Evidence("VERIFIED_NEW_IMAGE_DECODED_TARGET_SIGNATURE_EVIDENCE_ONLY_NO_AUTHORITY")
+        } catch (_: Exception) {
+            Evidence(BLOCKED)
+        } finally {
+            snapshot.fill(0)
+        }
+    }
+
     fun sha256(bytes: ByteArray): String = ExplicitMappingAuthorizationVerifier.sha256(bytes)
 }

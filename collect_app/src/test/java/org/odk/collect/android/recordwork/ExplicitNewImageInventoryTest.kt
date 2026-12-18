@@ -37,7 +37,7 @@ class ExplicitNewImageInventoryTest {
     @Test fun rejectsUnsupportedProfilesAndConflictingIdentities() {
         val b = binding()
         for (path in listOf("/data/meta/instanceID","/data/deprecatedID","/data/photo[1]",
-            "/data/group/repeat/photo","/data/../photo","photo","/data/Meta/photo"))
+            "/data/group/repeat/photo","/data/../photo","photo","/data/Meta/photo","/data/deviceID"))
             rejected { ExplicitNewImageInventory.compute(b,path,"image/png",png()) }
         for (mime in listOf("image/webp","image/jpeg","image/png; charset=utf-8","IMAGE/PNG"))
             rejected { ExplicitNewImageInventory.compute(b,"/data/photo",mime,png()) }

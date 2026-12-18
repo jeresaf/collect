@@ -38,7 +38,7 @@ internal object ExplicitNewImageInventory {
 
     fun compute(binding: Binding, path: String, mime: String, image: ByteArray): Evidence {
         require(path.length <= 128 && pathPattern.matches(path) && path.removePrefix("/").split("/")
-            .none { it.lowercase(Locale.ROOT) in setOf("meta", "instanceid", "deprecatedid") })
+            .none { it.lowercase(Locale.ROOT) in setOf("meta", "instanceid", "deprecatedid", "deviceid") })
         require(image.size in 12..MAX_IMAGE)
         val snapshot = image.copyOf()
         try {

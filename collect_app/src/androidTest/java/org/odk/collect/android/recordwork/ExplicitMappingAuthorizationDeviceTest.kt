@@ -170,7 +170,138 @@ class ExplicitMappingAuthorizationDeviceTest {
             decodedEnv,decodedExpected,key,1790000002,realImage,xml,setOf("/data/name")) { _, _ -> ++checks == 5 }.state)
         assertEquals("BLOCKED_NEW_IMAGE_APPROVAL_EVIDENCE",ExplicitNewImageApproval.inspectDecodedTarget(
             decodedEnv,decodedExpected,key,1790000002,realImage.copyOf().apply { this[lastIndex] = 0 },
+
             xml,setOf("/data/name")) { _, _ -> false }.state)
+        qualifyEncryptedNewImageStaging(xml, binding, decodedEnv, decodedExpected, key, realImage)
+    }
+
+    /**
+     * A fixed, disposable local vault fixture supports the independently
+     * signed exact inventory vector above. This is NOT a live receipt or
+     * revision provider; the synthetic current-veto test supplies that seam.
+     */
+    private fun qualifyEncryptedNewImageStaging(
+        xml: String, binding: ExplicitNewImageInventory.Binding,
+        envelope: ExplicitNewImageApproval.Envelope, expected: ExplicitNewImageApproval.Expected,
+        key: java.security.PublicKey, image: ByteArray
+    ) {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val root = java.io.File.createTempFile("explicit-new-image-", ".fixture", context.noBackupFilesDir)
+        check(root.delete() && root.mkdir())
+        try {
+            val local = QuarantinedWorkDraft(
+                projectId = "fixture-project", actorContextSha256 = "a".repeat(64),
+                workId = binding.work.toString(), sourceSubmissionId = binding.source.toString(),
+                sourceInstanceId = binding.sourceInstance, targetFormVersionId = binding.target.toString(),
+                targetFormId = "household", targetVersion = "2", workType = RecordWorkType.AMENDMENT,
+                visitKey = null, reservedInstanceId = binding.reservedInstance,
+                sourceXmlSha256 = "e".repeat(64), sourceXFormSha256 = "f".repeat(64),
+                targetXFormSha256 = binding.targetXFormSha256, reviewedPaths = 2,
+                validationTransfers = 1, requiresDeprecatedId = true
+            )
+            val folder = java.io.File(root, "recordwork-drafts/${local.projectId}/${local.workId}")
+            check(folder.mkdirs())
+            val props = java.util.Properties().apply {
+                mapOf("projectId" to local.projectId, "actorContextSha256" to local.actorContextSha256,
+                    "workId" to local.workId, "sourceSubmissionId" to local.sourceSubmissionId,
+                    "sourceInstanceId" to local.sourceInstanceId,
+                    "targetFormVersionId" to local.targetFormVersionId, "targetFormId" to local.targetFormId,
+                    "targetVersion" to local.targetVersion, "workType" to local.workType.name, "visitKey" to "",
+                    "reservedInstanceId" to local.reservedInstanceId, "sourceXmlSha256" to local.sourceXmlSha256,
+                    "sourceXFormSha256" to local.sourceXFormSha256.orEmpty(), "targetXFormSha256" to local.targetXFormSha256,
+                    "reviewedPaths" to local.reviewedPaths.toString(),
+                    "validationTransfers" to local.validationTransfers.toString(), "requiresDeprecatedId" to "true"
+                ).forEach { (k, v) -> setProperty(k,v) }
+                setProperty("integritySha256", QuarantinedWorkDraftVault.sha256(
+                    stringPropertyNames().sorted().joinToString("\n") { it + "=" + getProperty(it) }))
+            }
+            java.io.File(folder,"binding.properties").outputStream().use { props.store(it,"Synthetic fixture") }
+            assertEquals(local,QuarantinedWorkDraftVault(root).read(local.projectId,local.workId,local.actorContextSha256))
+            fun store() = ExplicitNewImageStagingStore(root)
+            val request = ExplicitNewImageStagingStore.Request(
+                envelope,expected,key,xml,setOf("/data/name"),{1790000002L}
+            ) { _, _ ->
+                check(!Thread.holdsLock(ProtectedDraftComponentLock.monitor))
+                false
+            }
+            val file = java.io.File(folder,"explicit-v2-new-image.aesgcm")
+            val source = java.io.ByteArrayInputStream(image)
+            assertNull(store().recover(local,request))
+            var closed = false
+            var vetoChecks = 0
+            val lateVeto = request.copy(veto = ExplicitNewImageApproval.CurrentVeto { _, _ ->
+                check(!Thread.holdsLock(ProtectedDraftComponentLock.monitor))
+                ++vetoChecks == 11
+            })
+            denyNewImage {
+                store().stageSelected(local,lateVeto,object : java.io.ByteArrayInputStream(image) {
+                    override fun close() { closed = true; super.close() }
+                })
+            }
+            assertEquals(11,vetoChecks)
+            assertEquals(true,closed)
+            assertFalse(file.exists())
+            denyNewImage { store().stageSelected(local,request.copy(nowEpochSecond={1790000060L}),source) }
+            denyNewImage { store().stageSelected(local,request,java.io.ByteArrayInputStream(ByteArray(1_500_001))) }
+            assertFalse(file.exists())
+            var clockReads = 0
+            denyNewImage { store().stageSelected(local,request.copy(nowEpochSecond={
+                if (++clockReads >= 9) 1790000060L else 1790000002L
+            }),java.io.ByteArrayInputStream(image)) }
+            assertFalse(file.exists())
+            val staged = store().stageSelected(local,request,java.io.ByteArrayInputStream(image))
+            assertEquals("QUARANTINED_EXPLICIT_NEW_IMAGE_NO_AUTHORITY",staged.state)
+            assertEquals(envelope.scope.inventorySha256,staged.inventory.inventorySha256)
+            assertEquals(ExplicitNewImageApproval.sha256(image),staged.inventory.sha256)
+            assertFalse(staged.canReadHistoricalAnswers || staged.canTransfer || staged.canFinalize || staged.canUpload)
+            assertEquals("protected-eabf34e7eeda7903bdbc7ba167526728bb4a0727539079f39df1bb7c01b8ce53.png",staged.inventory.filename)
+            assertEquals(image.size+30L,file.length())
+            val encrypted = file.readBytes()
+            assertEquals(staged.ciphertextSha256,ExplicitNewImageApproval.sha256(encrypted))
+            assertFalse(encrypted.asList().windowed(image.size).any { it.toByteArray().contentEquals(image) })
+            assertEquals(setOf("binding.properties","explicit-v2-new-image.aesgcm"),folder.list().orEmpty().toSet())
+            // Recreate the store and keystore wrapper; readback never returns bytes.
+            assertEquals(staged,store().recover(local,request,staged.ciphertextSha256))
+            assertEquals(staged,store().stageSelected(local,request,java.io.ByteArrayInputStream(image)))
+            denyNewImage { store().recover(local,request,"0".repeat(64)) }
+            denyNewImage { store().recover(local,request.copy(scalarPaths=setOf("/data/other"))) }
+            denyNewImage { store().recover(local.copy(actorContextSha256="b".repeat(64)),request) }
+            denyNewImage { store().recover(local,request.copy(expected=expected.copy(
+                binding=binding.copy(receipt=UUID(0,10))))) }
+            denyNewImage { store().recover(local,request.copy(expected=expected.copy(
+                binding=binding.copy(revisionSha256="9".repeat(64))))) }
+            denyNewImage { store().recover(local,request.copy(veto=ExplicitNewImageApproval.CurrentVeto { _, _ -> true })) }
+            denyNewImage { store().stageSelected(local,request,java.io.ByteArrayInputStream(
+                image.copyOf().apply { this[lastIndex] = 0 })) }
+            assertEquals(staged,store().recover(local,request))
+            assertEquals(staged.ciphertextSha256,ExplicitNewImageApproval.sha256(file.readBytes()))
+            val attemptArea = java.io.File(root,"recordwork-committed/${local.projectId}/${local.workId}")
+            check(attemptArea.mkdirs())
+            val marker = java.io.File(attemptArea,"protected-explicit-pending.aesgcm")
+            check(marker.createNewFile())
+            denyNewImage { store().recover(local,request) }
+            denyNewImage { store().stageSelected(local,request,java.io.ByteArrayInputStream(image)) }
+            check(marker.delete())
+            // Damaged publication must never be overwritten or treated as absent.
+            val corrupted = encrypted.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+            file.writeBytes(corrupted)
+            denyNewImage { store().recover(local,request) }
+            denyNewImage { store().stageSelected(local,request,java.io.ByteArrayInputStream(image)) }
+            assertEquals(ExplicitNewImageApproval.sha256(corrupted),ExplicitNewImageApproval.sha256(file.readBytes()))
+            // An unpublished ciphertext temp is not a published slot. This
+            // fixture deletes its own corrupted slot only to test absence.
+            check(file.delete())
+            java.io.File(folder,".explicit-new-image-crash.pending").writeBytes(encrypted)
+            assertNull(store().recover(local,request))
+            denyNewImage { store().recover(local,request,staged.ciphertextSha256) }
+            assertFalse(file.exists())
+        } finally { check(root.deleteRecursively()) }
+    }
+
+    private fun denyNewImage(action: () -> Unit) {
+        var denied = false
+        try { action() } catch (_: Exception) { denied = true }
+        assertEquals(true,denied)
     }
 
     @Test

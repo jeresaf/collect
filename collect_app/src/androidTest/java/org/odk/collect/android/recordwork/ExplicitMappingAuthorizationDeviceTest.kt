@@ -282,6 +282,14 @@ class ExplicitMappingAuthorizationDeviceTest {
             assertFalse(ExplicitNewImageXmlReferenceProfile.accepts(template,
                 RecordWorkSafeXml.parse(fixture.replace(staged.inventory.filename,"old.jpg"),524288,12,10000),
                 staged.inventory.fieldPath,staged.inventory.filename,binding.sourceInstance,binding.reservedInstance,scalarValues))
+            val independentFrame = ExplicitNewImageFrozenFrame.encode(expected.scopeSha256,
+                staged.inventory.inventorySha256,staged.inventory.fieldPath,staged.inventory.filename,
+                staged.inventory.mime,fixtureBytes,image)
+            try {
+                assertEquals(886,independentFrame.size)
+                assertEquals("622fb1437282de17d3b54bb907d9fa143278bb2aa1ad428cb0b13fcfb17b7957",
+                    ExplicitNewImageFrozenFrame.sha(independentFrame))
+            } finally { independentFrame.fill(0) }
             val native = requireNotNull(store().inspectNativeXml(local,request,scalarValues,staged.ciphertextSha256))
             assertEquals(staged.inventory.inventorySha256,native.inventorySha256)
             assertEquals(staged.inventory.filename,native.filename)
@@ -297,6 +305,35 @@ class ExplicitMappingAuthorizationDeviceTest {
                 ++nativeVetoChecks == 11
             }),scalarValues,staged.ciphertextSha256) }
             assertEquals(11,nativeVetoChecks)
+            val frozenFile = java.io.File(folder,"explicit-v2-new-image-frozen.aesgcm")
+            denyNewImage { store().recoverFrozenPackage(local,request,scalarValues,
+                staged.ciphertextSha256,"0".repeat(64)) }
+            assertFalse(frozenFile.exists())
+            var freezeVeto = 0
+            denyNewImage { store().freezePackage(local,request.copy(veto=ExplicitNewImageApproval.CurrentVeto { _, _ ->
+                ++freezeVeto == 11
+            }),scalarValues,staged.ciphertextSha256) }
+            assertEquals(11,freezeVeto)
+            assertFalse(frozenFile.exists())
+            val frozen = store().freezePackage(local,request,scalarValues,staged.ciphertextSha256)
+            assertEquals(native,frozen.reference)
+            assertFalse(frozen.canTransfer || frozen.canFinalize || frozen.canUpload)
+            assertEquals(frozen.packageBytes+30L,frozenFile.length())
+            val frozenCiphertext = frozenFile.readBytes()
+            assertEquals(frozen.ciphertextSha256,ExplicitNewImageApproval.sha256(frozenCiphertext))
+            assertEquals(frozen,store().recoverFrozenPackage(local,request,scalarValues,
+                staged.ciphertextSha256,frozen.ciphertextSha256))
+            assertEquals(frozen,store().freezePackage(local,request,scalarValues,staged.ciphertextSha256))
+            denyNewImage { store().freezePackage(local,request,mapOf("/data/name" to "Changed"),staged.ciphertextSha256) }
+            denyNewImage { store().recoverFrozenPackage(local,request,scalarValues,
+                staged.ciphertextSha256,"0".repeat(64)) }
+            val badFrozen = frozenCiphertext.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+            frozenFile.writeBytes(badFrozen)
+            denyNewImage { store().recoverFrozenPackage(local,request,scalarValues,
+                staged.ciphertextSha256,frozen.ciphertextSha256) }
+            denyNewImage { store().freezePackage(local,request,scalarValues,staged.ciphertextSha256) }
+            assertEquals(ExplicitNewImageApproval.sha256(badFrozen),ExplicitNewImageApproval.sha256(frozenFile.readBytes()))
+            assertEquals(staged,store().recover(local,request))
             // A competing cooperating writer must not replace the file. An
             // unavailable lock fails closed and is never deleted/recreated.
             val lockFile = java.io.File(folder,"explicit-v2-new-image.lock")

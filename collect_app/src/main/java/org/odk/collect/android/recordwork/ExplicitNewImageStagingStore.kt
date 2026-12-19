@@ -28,7 +28,8 @@ import java.security.PublicKey
 internal class ExplicitNewImageStagingStore(
     private val noBackupRoot: File,
     private val cipher: PrivateDraftCipher = AndroidKeyStorePrivateDraftCipher(),
-    private val vault: QuarantinedWorkDraftVault = QuarantinedWorkDraftVault(noBackupRoot)
+    private val vault: QuarantinedWorkDraftVault = QuarantinedWorkDraftVault(noBackupRoot),
+    private val packageCipher: PrivateDraftCipher = AndroidKeyStorePrivateDraftCipher(13 * 1024 * 1024)
 ) {
     data class Request(
         val envelope: ExplicitNewImageApproval.Envelope,
@@ -86,7 +87,12 @@ internal class ExplicitNewImageStagingStore(
      * ciphertext digest; the signed inventory always pins the plaintext.
      */
     fun recover(local: QuarantinedWorkDraft, request: Request,
-                expectedCiphertextSha256: String? = null): Evidence? {
+                expectedCiphertextSha256: String? = null): Evidence? =
+        withVerifiedStaged(local,request,expectedCiphertextSha256) { evidence, _ -> evidence }
+
+    private fun <T> withVerifiedStaged(local: QuarantinedWorkDraft, request: Request,
+                                       expectedCiphertextSha256: String?,
+                                       consume: (Evidence,ByteArray) -> T): T? {
         require(expectedCiphertextSha256 == null || HASH.matches(expectedCiphertextSha256))
         val snapshot = request.copy(scalarPaths = request.scalarPaths.toSet())
         val associated = aad(local, snapshot)
@@ -109,7 +115,7 @@ internal class ExplicitNewImageStagingStore(
                         "Encrypted new-image slot changed during validation"
                     }
                 }
-                return Evidence(inventory, digest)
+                return consume(Evidence(inventory,digest),image)
             } finally { image.fill(0) }
         } finally { sealed.fill(0) }
     }
@@ -130,6 +136,76 @@ internal class ExplicitNewImageStagingStore(
         val evidence = ExplicitNewImageNativeXmlProbe.inspect(local,snapshot,staged,values) ?: return null
         require(recover(local,snapshot,expectedCiphertextSha256) == staged)
         return evidence
+    }
+
+    data class FrozenEvidence(val packageSha256: String, val packageBytes: Int, val ciphertextSha256: String,
+                              val reference: ExplicitNewImageNativeXmlProbe.Evidence) {
+        val canTransfer: Boolean get() = false
+        val canFinalize: Boolean get() = false
+        val canUpload: Boolean get() = false
+    }
+
+    /** First-write-only encrypted XML + image package. No sender or bytes returned. */
+    fun freezePackage(local: QuarantinedWorkDraft, request: Request, expectedScalars: Map<String,String>,
+                      expectedStagedCiphertextSha: String): FrozenEvidence =
+        frozen(local,request,expectedScalars,expectedStagedCiphertextSha,null)
+
+    /** Reopen and verify exact previously pinned package; never reconstruct a missing file. */
+    fun recoverFrozenPackage(local: QuarantinedWorkDraft, request: Request, expectedScalars: Map<String,String>,
+                             expectedStagedCiphertextSha: String, expectedFrozenCiphertextSha: String): FrozenEvidence {
+        require(HASH.matches(expectedFrozenCiphertextSha))
+        return frozen(local,request,expectedScalars,expectedStagedCiphertextSha,expectedFrozenCiphertextSha)
+    }
+
+    private fun frozen(local: QuarantinedWorkDraft, request: Request, expectedScalars: Map<String,String>,
+                       expectedStagedCiphertextSha: String, pinned: String?): FrozenEvidence {
+        val snapshot = request.copy(scalarPaths = request.scalarPaths.toSet())
+        val values = expectedScalars.toMap()
+        require(values.keys == snapshot.scalarPaths && HASH.matches(expectedStagedCiphertextSha))
+        return requireNotNull(withVerifiedStaged(local,snapshot,expectedStagedCiphertextSha) { staged,image ->
+            requireNotNull(ExplicitNewImageNativeXmlProbe.withVerifiedXml(local,snapshot,staged,values) { xml,reference ->
+                val i = staged.inventory
+                val frame = ExplicitNewImageFrozenFrame.encode(snapshot.expected.scopeSha256,i.inventorySha256,
+                    i.fieldPath,i.filename,i.mime,xml,image)
+                try {
+                    val digest = ExplicitNewImageFrozenFrame.sha(frame)
+                    val parts = ExplicitNewImageFrozenFrame.open(frame,snapshot.expected.scopeSha256,i.inventorySha256,digest)
+                    try {
+                        require(parts.referenceSha == reference.referenceSha256 && parts.xmlSha == reference.xmlSha256 &&
+                            parts.imageSha == i.sha256 && parts.xml.contentEquals(xml) && parts.image.contentEquals(image))
+                    } finally { parts.close() }
+                    val associated = listOf("DC_EXPLICIT_NEW_IMAGE_FROZEN_AEAD_V1",
+                        ExplicitNewImageApproval.sha256(aad(local,snapshot)),staged.ciphertextSha256,
+                        digest,reference.referenceSha256).joinToString("\n").toByteArray(Charsets.UTF_8)
+                    // Seal only for a first-write candidate. Recovery compares
+                    // the existing authenticated bytes against the exact fresh
+                    // native evidence; never publishes or repairs a file.
+                    val sealed = if (pinned == null) packageCipher.seal(frame,associated) else null
+                    try {
+                        if (sealed != null) {
+                            require(sealed.size <= MAX_FROZEN_SEALED && sealed.size == frame.size + ENVELOPE_OVERHEAD)
+                            verifyEnvelope(sealed,associated,frame,packageCipher)
+                        }
+                        // Recheck full current approval after native serialization
+                        // and encryption, outside the cooperating file lock.
+                        require(qualify(snapshot,image) == i)
+                        withLockedSlot(local,snapshot) { target ->
+                            require(compare(target,aad(local,snapshot),image) == staged.ciphertextSha256)
+                            val file = File(target.parentFile,FROZEN)
+                            require(!Files.isSymbolicLink(file.toPath()) && file.canonicalFile == file.absoluteFile)
+                            val cipherDigest = if (file.exists()) {
+                                compare(file,associated,frame,packageCipher,MAX_FROZEN_SEALED)
+                            } else {
+                                require(pinned == null && sealed != null) { "Pinned frozen package missing" }
+                                publish(file,sealed,associated,frame,packageCipher,MAX_FROZEN_SEALED)
+                            }
+                            require(pinned == null || cipherDigest == pinned)
+                            FrozenEvidence(digest,frame.size,cipherDigest,reference)
+                        }
+                    } finally { sealed?.fill(0) }
+                } finally { frame.fill(0) }
+            })
+        })
     }
 
     private fun qualify(request: Request, image: ByteArray): ExplicitNewImageInventory.Evidence {
@@ -229,11 +305,12 @@ internal class ExplicitNewImageStagingStore(
             }
         }
 
-    private fun publish(target: File, sealed: ByteArray, associated: ByteArray, image: ByteArray): String {
+    private fun publish(target: File, sealed: ByteArray, associated: ByteArray, image: ByteArray,
+                        activeCipher: PrivateDraftCipher = cipher, maximum: Int = MAX_SEALED): String {
         val pending = File.createTempFile(".explicit-new-image-", ".pending", target.parentFile)
         try {
             FileOutputStream(pending).use { out -> out.write(sealed); out.fd.sync() }
-            val digest = compare(pending, associated, image)
+            val digest = compare(pending, associated, image,activeCipher,maximum)
             require(digest == ExplicitNewImageApproval.sha256(sealed))
             // Android SELinux can deny link(2) for private files. The stable
             // work-scoped lock serializes all cooperating publishers; never
@@ -241,24 +318,26 @@ internal class ExplicitNewImageStagingStore(
             // fallback if atomic rename is unsupported.
             require(!target.exists() && !Files.isSymbolicLink(target.toPath()))
             Files.move(pending.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE)
-            require(compare(target, associated, image) == digest)
+            require(compare(target, associated, image,activeCipher,maximum) == digest)
             return digest
         } finally {
             require(!pending.exists() || pending.delete()) { "Encrypted temp cleanup failed" }
         }
     }
 
-    private fun compare(file: File, associated: ByteArray, expectedImage: ByteArray): String {
-        val sealed = readSealed(file)
+    private fun compare(file: File, associated: ByteArray, expectedImage: ByteArray,
+                        activeCipher: PrivateDraftCipher = cipher, maximum: Int = MAX_SEALED): String {
+        val sealed = readSealed(file,maximum)
         try {
-            verifyEnvelope(sealed, associated, expectedImage)
+            verifyEnvelope(sealed, associated, expectedImage,activeCipher)
             return ExplicitNewImageApproval.sha256(sealed)
         } finally { sealed.fill(0) }
     }
 
-    private fun verifyEnvelope(sealed: ByteArray, associated: ByteArray, expectedImage: ByteArray) {
+    private fun verifyEnvelope(sealed: ByteArray, associated: ByteArray, expectedImage: ByteArray,
+                               activeCipher: PrivateDraftCipher = cipher) {
         require(sealed.size == expectedImage.size + ENVELOPE_OVERHEAD)
-        val actual = cipher.open(sealed, associated)
+        val actual = activeCipher.open(sealed, associated)
         try {
             require(MessageDigest.isEqual(actual, expectedImage)) {
                 "Encrypted new-image slot differs from approved content"
@@ -266,12 +345,12 @@ internal class ExplicitNewImageStagingStore(
         } finally { actual.fill(0) }
     }
 
-    private fun readSealed(file: File): ByteArray {
+    private fun readSealed(file: File, maximum: Int = MAX_SEALED): ByteArray {
         require(file.isFile && !Files.isSymbolicLink(file.toPath()) &&
             file.canonicalFile == file.absoluteFile &&
-            file.length() in (12 + ENVELOPE_OVERHEAD).toLong()..MAX_SEALED.toLong())
+            file.length() in (12 + ENVELOPE_OVERHEAD).toLong()..maximum.toLong())
         return FileInputStream(file).use {
-            readBounded(it, 12 + ENVELOPE_OVERHEAD, MAX_SEALED)
+            readBounded(it, 12 + ENVELOPE_OVERHEAD, maximum)
         }
     }
 
@@ -298,6 +377,8 @@ internal class ExplicitNewImageStagingStore(
 
     companion object {
         private const val SLOT = "explicit-v2-new-image.aesgcm"
+        private const val FROZEN = "explicit-v2-new-image-frozen.aesgcm"
+        private const val MAX_FROZEN_SEALED = ExplicitNewImageFrozenFrame.MAX_FRAME + ENVELOPE_OVERHEAD
         private const val LOCK = "explicit-v2-new-image.lock"
         private const val ENVELOPE_OVERHEAD = 30
         private const val MAX_SEALED = ExplicitNewImageContentProfile.MAX_BYTES + ENVELOPE_OVERHEAD

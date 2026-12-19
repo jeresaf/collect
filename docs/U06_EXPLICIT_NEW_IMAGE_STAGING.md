@@ -100,3 +100,12 @@ API 35 tests add actual native serialization, exact joint commitment,
 scalar/filename rejection, late post-serialization veto and lock denial.
 No production receipt/current scalar-revision or selection provider is
 installed. No frozen transport package or submission rights are added.
+
+
+### Encrypted frozen native package candidate
+
+The staged-image proof is extended to a bounded, deterministic two-part native frame: exact JavaRosa XML bytes and the one authenticated staged image, bound to the signed scope, inventory, media reference and content hashes. Native XML is passed only through a scoped in-memory callback; buffers are wiped on exit. The frame is encrypted in the private draft domain with its own associated-data binding and atomically published as an immutable, authenticated candidate. Existing ciphertext must match the independently reconstructed package exactly; corrupt or conflicting packages are denied, never silently repaired. Recovery requires an independently supplied ciphertext digest and repeats native, staged-image, signature and current authorization checks. The independent vector is 886 bytes with SHA-256 `622fb1437282de17d3b54bb907d9fa143278bb2aa1ad428cb0b13fcfb17b7957`.
+
+Connected qualification extends the exact native device fixture to cover first publication, reopen/recovery, idempotency, mismatched values, missing and corrupt ciphertext, wrong digest and late authorization veto. Prior connected qualification had 13/14 profile jobs passing and one interrupted-upstream Gradle failure before instrumentation. The new device results are pending. The corrected backend native reconstruction passed the focused local pinned-build fixture; connected workflow pins the new backend revision.
+
+This candidate does not send an HTTP upload or produce an authoritative server receipt; no production UI, database/media transaction, revision or capture authorization provider, or power-loss durability claim has been added.

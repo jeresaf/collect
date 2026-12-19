@@ -31,7 +31,14 @@ internal object ExplicitNewImageNativeXmlProbe {
 
     fun inspect(local: QuarantinedWorkDraft, request: ExplicitNewImageStagingStore.Request,
                 staged: ExplicitNewImageStagingStore.Evidence,
-                expectedScalars: Map<String,String>): Evidence? = try {
+                expectedScalars: Map<String,String>): Evidence? =
+        withVerifiedXml(local,request,staged,expectedScalars) { _, evidence -> evidence }
+
+    // Trusted private freeze creator consumes only this already validated
+    // in-memory XML snapshot. No raw output reaches an editor or sender.
+    internal fun <T> withVerifiedXml(local: QuarantinedWorkDraft, request: ExplicitNewImageStagingStore.Request,
+                staged: ExplicitNewImageStagingStore.Evidence, expectedScalars: Map<String,String>,
+                consume: (ByteArray,Evidence) -> T): T? = try {
         val values = expectedScalars.toMap()
         val binding = request.expected.binding
         val inventory = staged.inventory
@@ -120,9 +127,10 @@ internal object ExplicitNewImageNativeXmlProbe {
                 ExplicitNewImageXmlReferenceProfile.accepts(target,document,inventory.fieldPath,inventory.filename,
                     binding.sourceInstance,binding.reservedInstance,values))
             val digest = ExplicitNewImageApproval.sha256(bytes)
-            Evidence(bytes.size,digest,inventory.inventorySha256,
+            val evidence = Evidence(bytes.size,digest,inventory.inventorySha256,
                 ExplicitNewImageXmlReferenceProfile.commitment(inventory.inventorySha256,digest,bytes.size),
                 inventory.filename)
+            consume(bytes,evidence)
         } finally { bytes.fill(0) }
     } catch (_: Exception) {
         null

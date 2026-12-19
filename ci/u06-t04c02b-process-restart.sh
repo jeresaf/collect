@@ -35,6 +35,52 @@ prepare_ui_device() {
   return 1
 }
 
+# Distinguish host-side backend/TLS availability from emulator network
+# and UI failures. No response body, credentials or raw logcat is exported.
+host_health() {
+  local phase="$1" attempt
+  for attempt in $(seq 1 15); do
+    if curl --fail --silent --show-error --connect-timeout 2 --max-time 5 \
+      --cacert /tmp/u06-t04a-tls/ca.crt --resolve localhost:8443:127.0.0.1 \
+      https://localhost:8443/actuator/health 2>/dev/null | grep -q '"status":"UP"'; then
+      echo "U06_HOST_HEALTH phase=${phase} state=UP"
+      return 0
+    fi
+    sleep 2
+  done
+  echo "::error::U06_HOST_HEALTH phase=${phase} state=UNAVAILABLE"
+  return 1
+}
+
+# An error diagnosis must never replace the original exit status or retry
+# stateful instrumentation. This is a read-only host-side probe.
+diagnose_exit() {
+  local status="$?"
+  if [[ "$status" != 0 ]]; then
+    if curl --fail --silent --connect-timeout 2 --max-time 5 \
+      --cacert /tmp/u06-t04a-tls/ca.crt --resolve localhost:8443:127.0.0.1 \
+      https://localhost:8443/actuator/health 2>/dev/null | grep -q '"status":"UP"'; then
+      echo "U06_FAILURE_HOST_HEALTH state=UP"
+    else
+      echo "U06_FAILURE_HOST_HEALTH state=UNAVAILABLE"
+    fi
+    if [[ "$(docker inspect -f '{{.State.Running}}' u06-t04a-tls 2>/dev/null || true)" == true ]]; then
+      echo "U06_FAILURE_TLS_CONTAINER state=RUNNING"
+    else
+      echo "U06_FAILURE_TLS_CONTAINER state=UNAVAILABLE"
+    fi
+    # The bridge's private Maven log is never retained or printed. Emit only
+    # fixed stage labels and sanitized exception class/source line diagnostic.
+    local native_log=/tmp/u06-native-completion-bridge/backend.log
+    if [[ -s "$native_log" ]]; then
+      grep -E '^U06_NATIVE_BACKEND_PHASE (START|FIXTURE_READY|PROPOSAL_VERIFIED|BOUND|DEVICE_RECOVERED)$' "$native_log" || true
+      grep -E '^U06_NATIVE_BACKEND_FAILURE kind=[A-Za-z0-9_]{1,64} line=-?[0-9]+$' "$native_log" | sort -u || true
+    fi
+  fi
+  return "$status"
+}
+trap diagnose_exit EXIT
+
 # Acquire and compile before executing any stateful instrumentation. Retry
 # only recognized dependency-download throttling, never test failures.
 build_with_rate_limit_retry() {
@@ -68,21 +114,81 @@ build_with_rate_limit_retry() {
   done
 }
 
+# Install both APKs before the read-only network readiness check. No
+# stateful instrumentation has executed at this point.
 build_with_rate_limit_retry /tmp/u06-initial-build.log \
-  :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest
+  :collect_app:installDebug :collect_app:installDebugAndroidTest
 
-./gradlew :collect_app:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest,org.odk.collect.android.recordwork.ConnectedRecordDiscoveryTest,org.odk.collect.android.recordwork.ConnectedStaleWorkRecoveryTest,org.odk.collect.android.recordwork.ConnectedRecoveryUiDenialTest \
-  --no-daemon --stacktrace
-
-# Gradle's first invocation installed both test and target APKs. Discover the
-# installed instrumentation component; never guess a launcher/package path.
+# Discover the actual installed instrumentation component.
 instrumentation="$(adb shell pm list instrumentation | tr -d '\r' |
   sed -n "s/^instrumentation:\([^ ]*\) (target=${APP_ID})$/\1/p" | head -n1)"
 if [[ -z "$instrumentation" ]]; then
   echo "::error::Expected app instrumentation was not installed"
   exit 1
 fi
+
+# Host curl alone is insufficient: a healthy nginx/backend may still be
+# unreachable from the emulator's 10.0.2.2 gateway. Test the actual
+# application process, TLS trust and IP SAN using the existing read-only
+# health test. Do not export raw test output or retry a TLS/auth/assertion
+# failure. A single guest-runtime reboot is allowed strictly before any
+# stateful suite, and only for a classified connection refusal.
+emulator_https_preflight() {
+  local output status=0
+  local health_method=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest#emulatorCallsRealBackendWithExplicitEphemeralCaAndDefaultHostnameVerification
+  output="$(adb shell am instrument -w -e class "$health_method" "$instrumentation" 2>&1)" || status=$?
+  if [[ "$status" == 0 ]] && grep -Eq '^OK \(1 test\)' <<<"$output" &&
+     ! grep -Eq '^FAILURES|^INSTRUMENTATION_FAILED' <<<"$output"; then
+    echo "U06_EMULATOR_HTTPS_PREFLIGHT state=UP"
+    return 0
+  fi
+  if grep -Eq '^Tests run: 1,[[:space:]]*Failures: 1' <<<"$output" &&
+     grep -Fq 'java.net.ConnectException: Failed to connect to /10.0.2.2:8443' <<<"$output"; then
+    echo "U06_EMULATOR_HTTPS_PREFLIGHT state=CONNECT_REFUSED"
+    return 42
+  fi
+  echo "::error::U06_EMULATOR_HTTPS_PREFLIGHT state=OTHER_FAILURE"
+  return 1
+}
+
+host_health initial-instrumentation
+if emulator_https_preflight; then
+  :
+else
+  preflight_status=$?
+  if [[ "$preflight_status" != 42 ]]; then
+    exit "$preflight_status"
+  fi
+  # Confirm that the host side is still healthy; if not, do not classify
+  # this as a guest-runtime issue. Never switch endpoints or weaken TLS.
+  host_health before-emulator-network-recovery
+  echo "U06_EMULATOR_NETWORK_RECOVERY: single pre-stateful reboot"
+  adb reboot
+  timeout 180 adb wait-for-device
+  boot_ready=false
+  for attempt in $(seq 1 120); do
+    if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] &&
+       adb shell cmd package path "$APP_ID" 2>/dev/null | grep -q '^package:'; then
+      boot_ready=true
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$boot_ready" != true ]]; then
+    echo "::error::Emulator did not recover after pre-stateful network reboot"
+    exit 1
+  fi
+  adb shell svc power stayon true
+  adb shell settings put system screen_off_timeout 2147483647
+  prepare_ui_device
+  host_health after-emulator-network-recovery
+  emulator_https_preflight
+fi
+
+# ALL original tests still execute once; no live stateful test is retried.
+./gradlew :collect_app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=org.odk.collect.android.recordwork.ConnectedBackendTlsSmokeTest,org.odk.collect.android.recordwork.ConnectedRecordDiscoveryTest,org.odk.collect.android.recordwork.ConnectedStaleWorkRecoveryTest,org.odk.collect.android.recordwork.ConnectedRecoveryUiDenialTest,org.odk.collect.android.recordwork.ExplicitMappingAuthorizationDeviceTest \
+  --no-daemon --stacktrace
 
 run_one() {
   local method="$1"
@@ -98,10 +204,224 @@ run_one() {
     grep -Eo 'U06_NATIVE_POST_FAILURE phase=(SETUP|UNCONFIRMED_UI|CONFIRM_UI|POST|ACK|RECONCILE|RECONCILIATION_INSPECTION|COMPLETION_EVIDENCE|RECOVERED_RECEIPT|REPLAY|ORACLE) line=-?[0-9]+' <<<"$output" | sort -u || true
     grep -Eo 'U06_LOST_ACK_FAILURE phase=(SETUP|POST|REMOTE_COMMIT|ORACLE|UNCONFIRMED_UI|RECOVER|PRESERVE) line=-?[0-9]+' <<<"$output" | sort -u || true
     grep -Eo 'U08_BOUND_FAILURE kind=(AssertionError|IllegalArgumentException|IllegalStateException|IOException|SecurityException|OtherException) origin=[A-Za-z0-9_$]+:[A-Za-z0-9_$<>]+:-?[0-9]+ signal=(UNCLASSIFIED|U08_HTTP_STATUS [0-9]{3}|U08_RESPONSE_MEDIA_TYPE|U08_RESPONSE_CACHE_POLICY|U08_ATTEMPT_JSON_SHAPE|U08_STATUS_JSON_SHAPE)' <<<"$output" | sort -u || true
+    grep -Eo 'U06_EXPLICIT_INGRESS_FAILURE phase=(FIXTURE|TLS|CONTINUE|PARTIAL|MARKER) kind=[A-Za-z0-9_]{1,64}' <<<"$output" | sort -u || true
+    grep -Eo 'U06_NATIVE_DEVICE_FAILURE phase=(STAGE|FREEZE|DISPATCH|RECOVERY) kind=[A-Za-z0-9_]{1,64} line=-?[0-9]+ stage=(START|NATIVE_SCALAR|NATIVE_SERIALIZATION|DELIVERY_FRAME|CHECKPOINT|EDIT|INVENTORY)' <<<"$output" | sort -u || true
     exit 1
   fi
   echo "Android instrumentation phase ${method}: PASS"
 }
+if [[ -d completion-backend/backend ]]; then
+  # Create the signed READY fixture only after the APKs have been installed.
+  # Keep the original short grant lifetime; never mint a long-lived test grant.
+  test "$(git -C completion-backend rev-parse HEAD)" = "$U08_BACKEND_SHA"
+  d="${RUNNER_TEMP:?Missing runner temporary directory}/u06-completion-maven"
+  test -f "$d/settings.xml"
+  test -d "$d/repository"
+  (
+    umask 077
+    mkdir /tmp/u06-completion-bridge
+    cd completion-backend/backend
+    set +e
+    mvn -s "$d/settings.xml" -Dmaven.repo.local="$d/repository" -o -C -B -ntp \
+      -Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement \
+      -Du06.synthetic.device.bridge=/tmp/u06-completion-bridge -Du06.synthetic.device.upload=true test \
+      > /tmp/u06-completion-bridge/backend.log 2>&1
+    printf '%s\n' "$?" > /tmp/u06-completion-bridge/backend.exit
+  ) </dev/null >/dev/null 2>&1 &
+  for attempt in $(seq 1 300); do
+    if test -s /tmp/u06-completion-bridge/fixture.json; then break; fi
+    if test -f /tmp/u06-completion-bridge/backend.exit; then
+      echo "::error::Synthetic pending fixture exited before device qualification"
+      exit 1
+    fi
+    sleep 2
+  done
+  test -s /tmp/u06-completion-bridge/fixture.json
+  echo "U06_PENDING_AMENDMENT_FIXTURE_READY"
+  # Only route the exact two disposable endpoints; do not change normal TLS
+  # handling or route any other application traffic to the test server.
+  python3 - <<'PY'
+import json, uuid
+from pathlib import Path
+f = json.loads(Path('/tmp/u06-completion-bridge/fixture.json').read_text())
+port = f['port']
+assert type(port) is int and 1024 <= port <= 65535
+assert f['deviceUpload'] is True and f['requiresInterruptedIngress'] is True
+assert f['project'] == '00000000-0000-0000-0000-000000000099'
+assert str(uuid.UUID(f['work'])) == f['work']
+p = Path('/tmp/u06-t04a-tls/nginx.conf')
+s = p.read_text()
+marker = 'location / {'
+assert s.count(marker) == 1 and s.count('http {') == 1
+# No IDs, credentials, answer bytes, query strings or URI are logged.
+# Observe the incomplete request only on the exact disposable acceptance route.
+s = s.replace('http {', '''http {
+    log_format u06_explicit_ingress '$http_x_u06_synthetic_partial_header_bytes $status $request_length $http_content_length $upstream_status';''')
+routes = ''
+for route in ('acceptance', 'completion'):
+    ingress = ('access_log /tmp/u06-explicit-ingress.log u06_explicit_ingress;\n'
+               '        proxy_request_buffering on;' if route == 'acceptance' else '')
+    routes += f'''location = /v1/projects/{f["project"]}/u06-synthetic-{route}/{f["work"]} {{
+        {ingress}
+        proxy_pass http://127.0.0.1:{port};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+      }}
+      '''
+p.write_text(s.replace(marker, routes + marker))
+PY
+  docker exec u06-t04a-tls nginx -t
+  docker exec u06-t04a-tls nginx -s reload
+  # Test-only private app file; no synthetic credentials in a command line,
+  # release asset, log or artifact. Instrumentation consumes and deletes it.
+  adb shell run-as "$APP_ID" mkdir -p files
+  adb shell -T "run-as $APP_ID sh -c 'umask 077; cat > files/u06_completion_fixture.json'" \
+    < /tmp/u06-completion-bridge/fixture.json
+  adb shell run-as "$APP_ID" test -s files/u06_completion_fixture.json
+  run_one realHttpsInterruptsExplicitMultipartBeforeCommit \
+    org.odk.collect.android.recordwork.ConnectedExplicitCompletionTest
+  adb shell run-as "$APP_ID" test -s files/u06_partial_package.sha256
+  # Confirm actual body bytes arrived at the buffering ingress and that the
+  # advertised full body did not. No upstream request was admitted.
+  python3 - <<'PY'
+import subprocess, time
+rows = []
+for _ in range(25):
+    result = subprocess.run(['docker', 'exec', 'u06-t04a-tls', 'cat', '/tmp/u06-explicit-ingress.log'],
+                            capture_output=True, text=True)
+    if result.returncode == 0:
+        rows = [line.split() for line in result.stdout.splitlines()
+                if line.split() and line.split()[0].isdigit()]
+        if rows:
+            break
+    time.sleep(0.2)
+assert len(rows) == 1 and len(rows[0]) == 5, 'Missing or duplicate partial ingress observation'
+header, status, received, declared, upstream = rows[0]
+assert status in ('400', '499'), 'Incomplete ingress was not aborted'
+assert upstream == '-', 'Incomplete request reached an upstream'
+header, received, declared = int(header), int(received), int(declared)
+assert header > 0 and declared > 2 and header < received < header + declared, 'No genuine truncated request body'
+assert received - header == declared // 2, 'Observed body prefix differs from the device test'
+print('U06_EXPLICIT_PARTIAL_INGRESS_PASS')
+PY
+  touch /tmp/u06-completion-bridge/ingress.interrupted
+  # The fixture JVM checks its own PostgreSQL state and releases its
+  # test-classpath-only ingress barrier. Never retry before that approval.
+  for attempt in $(seq 1 60); do
+    if test -f /tmp/u06-completion-bridge/retry.approved; then break; fi
+    if test -f /tmp/u06-completion-bridge/backend.exit; then
+      echo "::error::Synthetic pending-state oracle failed before explicit retry"
+      exit 1
+    fi
+    sleep 0.5
+  done
+  test "$(cat /tmp/u06-completion-bridge/retry.approved)" = READY_UNCHANGED
+  echo "U06_EXPLICIT_PENDING_STATE_UNCHANGED"
+  adb shell am force-stop "$APP_ID"
+  run_one realHttpsRecoversCommittedEvidenceAndRejectsWrongWireAndAccount \
+    org.odk.collect.android.recordwork.ConnectedExplicitCompletionTest
+  adb shell run-as "$APP_ID" test ! -e files/u06_completion_fixture.json
+  adb shell run-as "$APP_ID" test ! -e files/u06_partial_package.sha256
+  echo "U06_EXPLICIT_BOUND_RETRY_AFTER_RESTART_PASS"
+  touch /tmp/u06-completion-bridge/device.passed
+  # Preserve the previous independently-qualified interrupted-ingress case.
+  # Wait for its actual PostgreSQL assertions before starting the separate
+  # native-byte fixture in a fresh Testcontainers JVM/database.
+  for attempt in $(seq 1 120); do
+    if test -f /tmp/u06-completion-bridge/backend.exit; then break; fi
+    sleep 1
+  done
+  test "$(cat /tmp/u06-completion-bridge/backend.exit)" = 0
+  (
+    umask 077
+    mkdir /tmp/u06-native-completion-bridge
+    cd completion-backend/backend
+    set +e
+    mvn -s "$d/settings.xml" -Dmaven.repo.local="$d/repository" -o -C -B -ntp \
+      -Dtest=OpenRosaRealHttpPostgresIT#u06SyntheticCommittedExplicitAmendmentRecoversAfterLostAcknowledgement \
+      -Du06.synthetic.device.bridge=/tmp/u06-native-completion-bridge \
+      -Du06.synthetic.device.upload=true -Du06.synthetic.device.native=true test \
+      > /tmp/u06-native-completion-bridge/backend.log 2>&1
+    printf '%s\n' "$?" > /tmp/u06-native-completion-bridge/backend.exit
+  ) </dev/null >/dev/null 2>&1 &
+  native_bridge=/tmp/u06-native-completion-bridge
+  for attempt in $(seq 1 600); do
+    if test -s "$native_bridge/fixture.json"; then break; fi
+    if test -f "$native_bridge/backend.exit"; then
+      echo "::error::Native synthetic fixture exited before device staging"
+      exit 1
+    fi
+    sleep 0.5
+  done
+  test -s "$native_bridge/fixture.json"
+  # Only the exact disposable project/work routes enter the test classpath
+  # controller; normal HTTPS endpoint and trust policy are unchanged.
+  python3 - <<'PY'
+import json, uuid
+from pathlib import Path
+f = json.loads(Path('/tmp/u06-native-completion-bridge/fixture.json').read_text())
+assert f['mode'] == 'NATIVE_XML_ONLY'
+assert type(f['port']) is int and 1024 <= f['port'] <= 65535
+assert f['project'] == '00000000-0000-0000-0000-000000000099'
+assert str(uuid.UUID(f['work'])) == f['work']
+p = Path('/tmp/u06-t04a-tls/nginx.conf')
+s = p.read_text()
+marker = 'location / {'
+assert s.count(marker) == 1
+routes = ''
+for route in ('acceptance', 'completion'):
+    routes += f'''location = /v1/projects/{f["project"]}/u06-synthetic-{route}/{f["work"]} {{
+        proxy_pass http://127.0.0.1:{f["port"]};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+      }}
+      '''
+p.write_text(s.replace(marker, routes + marker))
+PY
+  docker exec u06-t04a-tls nginx -t
+  docker exec u06-t04a-tls nginx -s reload
+  # Private no-backup bridge files. Only fixture metadata and independently
+  # computed byte inventory leave the device; never raw native XML or answers.
+  adb shell run-as "$APP_ID" mkdir -p no_backup
+  adb shell -T "run-as $APP_ID sh -c 'umask 077; cat > no_backup/u06_native_fixture.json'" \
+    < "$native_bridge/fixture.json"
+  native_class=org.odk.collect.android.recordwork.ConnectedNativeExplicitPackageTest
+  adb shell am force-stop "$APP_ID"
+  run_one nativePhaseOneStageAndProposeInventory "$native_class"
+  (umask 077; adb exec-out run-as "$APP_ID" cat no_backup/u06_native_proposal.json > "$native_bridge/proposal.pending")
+  test -s "$native_bridge/proposal.pending"
+  test "$(wc -c < "$native_bridge/proposal.pending")" -le 4096
+  mv "$native_bridge/proposal.pending" "$native_bridge/proposal.json"
+  for attempt in $(seq 1 100); do
+    if test -s "$native_bridge/approval.json"; then break; fi
+    if test -f "$native_bridge/backend.exit"; then
+      echo "::error::Native synthetic commitment binding failed"
+      exit 1
+    fi
+    sleep 0.2
+  done
+  test -s "$native_bridge/approval.json"
+  echo "U06_NATIVE_INDEPENDENT_WIRE_BOUND"
+  adb shell -T "run-as $APP_ID sh -c 'umask 077; cat > no_backup/u06_native_approval.json'" \
+    < "$native_bridge/approval.json"
+  adb shell am force-stop "$APP_ID"
+  run_one nativePhaseTwoFreezeBoundWorkingPackage "$native_class"
+  adb shell am force-stop "$APP_ID"
+  run_one nativePhaseThreeDispatchExactlyOnceAfterRestart "$native_class"
+  adb shell am force-stop "$APP_ID"
+  run_one nativePhaseFourRecoverCommittedPackageWithoutResending "$native_class"
+  for name in fixture.json approval.json proposal.json retained.json dispatch.json; do
+    adb shell run-as "$APP_ID" test ! -e "no_backup/u06_native_$name"
+  done
+  touch "$native_bridge/device.passed"
+  for attempt in $(seq 1 120); do
+    if test -f "$native_bridge/backend.exit"; then break; fi
+    sleep 1
+  done
+  test "$(cat "$native_bridge/backend.exit")" = 0
+  grep -q '^U06_NATIVE_POSTGRES_EXACT_PACKAGE_COMPLETION_PASS' "$native_bridge/backend.log"
+  echo "U06_CONNECTED_NATIVE_ENCRYPTED_PACKAGE_COMPLETION_PASS"
+fi
 run_one phaseOneWriteOnlyEncryptedNoBackupCiphertext
 # An actual process stop, not reconstructing an object in the same JVM.
 adb shell am force-stop "$APP_ID"
@@ -153,6 +473,29 @@ build_with_rate_limit_retry /tmp/u06-ui-debug-install.log :collect_app:installDe
   tail -n 60 /tmp/u06-ui-debug-install.log
   exit 1
 }
+# The crash profiles and previous instrumentation leave device/window
+# state behind even after pm clear. Reset the Android runtime once before
+# the independent UI suite, without resetting PostgreSQL or skipping tests.
+# This is a disposable emulator; do not apply to a physical device.
+adb reboot
+timeout 180 adb wait-for-device
+boot_ready=false
+for attempt in $(seq 1 120); do
+  if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] &&
+     adb shell cmd package path "$APP_ID" 2>/dev/null | grep -q '^package:'; then
+    boot_ready=true
+    break
+  fi
+  sleep 2
+done
+if [[ "$boot_ready" != true ]]; then
+  echo "::error::Android runtime did not recover after UI isolation reboot"
+  exit 1
+fi
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 2147483647
+prepare_ui_device
+echo "U06_UI_ISOLATION_REBOOT_COMPLETE"
 # The existing AndroidTest APK remains installed. A clean app profile
 # avoids carrying stale authenticated context into first-launch UI tests.
 adb shell pm clear "$APP_ID" >/dev/null
@@ -174,10 +517,34 @@ do
   adb shell am force-stop "$APP_ID"
   adb shell pm clear "$APP_ID" >/dev/null
   prepare_ui_device
+  host_health first-launch-ui
   # Fresh synthetic diagnostic window; no raw logcat is exported.
   adb logcat -c
   adb shell am instrument -w -e class "${ui_class}#${method}" \
     "$instrumentation" >"$ui_output_file" 2>&1 || true
+  # One fresh-process recovery ONLY for the first, read-only historical UI
+  # test, and ONLY when the original failure proves launch lost window focus
+  # before the test body. Never retry a stateful test or an assertion failure.
+  if [[ "$method" == historicalRecordOffersIndependentVisitButNeverAmendment ]] &&
+     grep -Eq '^FAILURES|^INSTRUMENTATION_FAILED' "$ui_output_file"; then
+    startup_log="/tmp/u06-ui-startup-focus.txt"
+    adb logcat -d -v brief -s U06_UI_PHASE:I >"$startup_log" 2>&1 || true
+    if grep -q 'ESPRESSO_ORIGINAL_FAILURE .*RootViewWithoutFocusException' "$startup_log" &&
+       ! grep -q 'HISTORICAL_TEST_ENTER' "$startup_log" &&
+       ! grep -q 'HISTORICAL_TEST_ENTER' "$ui_output_file" &&
+       grep -q 'FirstLaunchPage.assertOnPage' "$ui_output_file"; then
+      echo "U06_PRE_BODY_FOCUS_RECOVERY: original launch failure retained; one fresh process"
+      cp "$ui_output_file" "/tmp/u06-ui-${method}-original.txt"
+      adb shell am force-stop "$APP_ID"
+      adb shell pm clear "$APP_ID" >/dev/null
+      prepare_ui_device
+      host_health first-launch-ui-recovery
+      adb logcat -c
+      adb shell am instrument -w -e class "${ui_class}#${method}" \
+        "$instrumentation" >"$ui_output_file" 2>&1 || true
+    fi
+    rm -f "$startup_log"
+  fi
   if ! grep -Eq '^OK \(1 test\)' "$ui_output_file" ||
      grep -Eq '^FAILURES|^INSTRUMENTATION_FAILED' "$ui_output_file"; then
     echo "::error::Isolated Android first-launch UI method FAILED: ${method}"

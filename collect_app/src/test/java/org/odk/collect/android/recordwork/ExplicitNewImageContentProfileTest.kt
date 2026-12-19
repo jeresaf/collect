@@ -1,0 +1,36 @@
+package org.odk.collect.android.recordwork
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.Base64
+
+class ExplicitNewImageContentProfileTest {
+    private fun bytes(value: String) = Base64.getDecoder().decode(value)
+
+    @Test fun exactFramingAndEntropyWithoutAndroidRuntime() {
+        check("image/png","iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP4z8DAAMIM////ZwAAHu8E/KPItPcAAAAASUVORK5CYII=")
+        check("image/png","iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwyBNBAw/AcAR8oI+ItOQ4UAAAAASUVORK5CYII=")
+        check("image/jpeg","/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6v+APhXRb/wCBHw4ubnR7C4uZvDemySzS2qM8jm1jJZiRkkkkkmiiiv8AP3Ov+Rniv+vk/wD0pn45mP8Avtb/ABS/Nn//2Q==")
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",bytes("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAC0lEQVR4nGNlQAYAAFQABh4+QxAAAAAASUVORK5CYII="))) // bad_filter
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",bytes("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAC0lEQVR4nGNgAAMAAAcAAbKGrPQAAAAASUVORK5CYII="))) // bad_inflate_short
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",bytes("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAC0lEQVR4nGNgQAEAAA8AAbVWKT4AAAAASUVORK5CYII="))) // bad_inflate_extra
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",bytes("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAG0lEQVR4nGP4z8DAAMIM////ZwAAHu8E/GdhcmJhZ2X6oHSoAAAAAElFTkSuQmCC"))) // bad_zlib_trailing
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",bytes("iVBORw0KGgoAAAANSUhEUgAAEAAAABAACAIAAAB9wbNAAAAAFElEQVR4nGP4z8DAAMIM////ZwAAHu8E/KPItPcAAAAASUVORK5CYII="))) // bad_dimensions
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",bytes("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAGK06rlAAAAFElEQVR4nGP4z8DAAMIM////ZwAAHu8E/KPItPcAAAAASUVORK5CYII="))) // bad_interlace
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",bytes("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADnRFWHRjb250ZXh0AGhpZGRlbgDOr+wAAAAUSURBVHicY/jPwMAAwgz///9nAAAe7wT8o8i09wAAAABJRU5ErkJggg=="))) // bad_ancillary
+        assertNull(ExplicitNewImageContentProfile.inspect("image/jpeg",bytes("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wgARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAVAQEBAAAAAAAAAAAAAAAAAAAGCP/aAAwDAQACEAMQAAABq4n4b//EABcQAAMBAAAAAAAAAAAAAAAAAAIDBQT/2gAIAQEAAQUCgZUnC//EABkRAAEFAAAAAAAAAAAAAAAAAAABAgQzcf/aAAgBAwEBPwGRc/VP/8QAGhEAAAcAAAAAAAAAAAAAAAAAAAEDBDRysf/aAAgBAgEBPwF7JVsej//EABsQAAIBBQAAAAAAAAAAAAAAAAECAwAEBSIx/9oACAEBAAY/AsczQozG2jJJXuor/8QAFhABAQEAAAAAAAAAAAAAAAAAAQAx/9oACAEBAAE/IT8SlVbN/9oADAMBAAIAAwAAABD3/8QAFxEAAwEAAAAAAAAAAAAAAAAAAAFR8P/aAAgBAwEBPxDYrP/EABYRAAMAAAAAAAAAAAAAAAAAAABR8P/aAAgBAgEBPxCSx//EABYQAQEBAAAAAAAAAAAAAAAAAAEAEf/aAAgBAQABPxBH1Cqoomqqqt//2Q=="))) // bad_progressive
+        assertNull(ExplicitNewImageContentProfile.inspect("image/jpeg",bytes("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwAA/9k="))) // bad_jpeg_entropy
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",bytes("iVBORw0KGgoBAgME")))
+        assertNull(ExplicitNewImageContentProfile.inspect("image/png",ByteArray(1_500_001)))
+    }
+
+    private fun check(mime: String, encoded: String) {
+        val image = bytes(encoded)
+        val size = requireNotNull(ExplicitNewImageContentProfile.inspect(mime,image))
+        assertEquals(2,size.width)
+        assertEquals(2,size.height)
+        assertArrayEquals(bytes(encoded),image)
+        assertNull(ExplicitNewImageContentProfile.inspect(mime,image.copyOf(image.size+1)))
+        assertNull(ExplicitNewImageContentProfile.inspect(if (mime == "image/png") "image/jpeg" else "image/png",image))
+    }
+}

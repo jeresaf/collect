@@ -6,18 +6,18 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
-# Supersede only cleanup-branch runs, without cancelling historical evidence
-# runs or cross-repository PRs. Contract and connected workflows stay separate.
+# Supersede obsolete candidate runs on active development branches only.
+# Preserve historical evidence groups and separate contract/connected workflows.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' && 'latest' || github.run_id }}
-  cancel-in-progress: ${{ (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}-${{ ((github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' || (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation') && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ ((github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' || (github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation') }}
 
 permissions:
   contents: read
 
 jobs:
   android-protected-contract:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation'))
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'feature/u08-submission-recovery' || github.event.pull_request.head.ref == 'feature/u06-cross-version-mapping' || github.event.pull_request.head.ref == 'feature/post-u08-code-consolidation'))
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     steps:
@@ -37,6 +37,8 @@ jobs:
             ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
           fi
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
       - name: Use primary Maven Central in disposable runner
         run: |
           python3 - <<'PY'
@@ -46,19 +48,59 @@ jobs:
           assert s.count("mavenCentral()") == 2
           p.write_text(s.replace("mavenCentral()", 'maven { url = uri("https://repo.maven.apache.org/maven2/") }'))
           PY
+      # Cache resolved Gradle module metadata and artifacts independently of candidate SHA.
+      # Keep locked dependency resolution and the real test tasks mandatory.
+      - name: Restore locked contract Gradle modules
+        id: contract-modules
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: u08-contract-modules-v1-${{ runner.os }}-${{ hashFiles('**/gradle.lockfile', '**/gradle-wrapper.properties', '**/libs.versions.toml', '**/build.gradle*', '**/settings.gradle*') }}
+      - name: Restore Robolectric runtime SDK cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: u08-robolectric-sdk-v1-${{ runner.os }}-${{ hashFiles('collect_app/gradle.lockfile', 'collect_app/src/test/resources/robolectric.properties') }}
+      - name: Configure Robolectric runtime resolver and full failure diagnostics
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/u08-robolectric-ci.gradle <<'GRADLE'
+          allprojects {
+              tasks.withType(Test).configureEach {
+                  systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+                  testLogging {
+                      exceptionFormat = 'full'
+                      showCauses = true
+                      showStackTraces = true
+                  }
+              }
+          }
+          GRADLE
       - name: Prefetch locked Robolectric runtime artifact before tests
         run: bash ci/u08-contract-dependency-preflight.sh
       - name: Client contract and existing recovery regressions
         run: |
           chmod +x gradlew
-          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
+          bash ci/u06-gradle-acquisition-retry.sh :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.*' --no-daemon --stacktrace
       - name: Compile debug and instrumentation APKs
-        run: ./gradlew :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
+        run: bash ci/u06-gradle-acquisition-retry.sh :collect_app:assembleDebug :collect_app:assembleDebugAndroidTest --no-daemon --stacktrace
       - name: Retain default contract results
         run: cp -a collect_app/build/test-results collect_app/build/u08-default-test-results
       - name: Opt-in amendment native metadata and wire contract
         run: |
-          ./gradlew :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+          bash ci/u06-gradle-acquisition-retry.sh :collect_app:testDebug --tests 'org.odk.collect.android.recordwork.ProtectedAmendmentContractTest' -PCOLLECT_PROTECTED_BOUND_SUBMISSIONS=true -PCOLLECT_PROTECTED_AMENDMENTS=true --no-daemon --stacktrace
+      - name: Save successfully resolved locked contract Gradle modules
+        if: success() && steps.contract-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/**/*.lock
+            !~/.gradle/caches/modules-2/**/gc.properties
+          key: ${{ steps.contract-modules.outputs.cache-primary-key }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -11,7 +11,10 @@ internal object ProtectedSubmissionAttemptGuard {
     private val projectIdPattern = Regex("[A-Za-z0-9_-]{1,128}")
     private val markers = listOf("submission-attempt.aesgcm", "submitted-receipt.aesgcm",
         ".submitted-receipt-write", "protected-attempt-request.aesgcm",
-        "protected-attempt-server.aesgcm", "protected-bound-receipt.aesgcm")
+        "protected-attempt-server.aesgcm", "protected-bound-receipt.aesgcm",
+        "protected-explicit-package.aesgcm", "protected-explicit-pending.aesgcm",
+        "protected-explicit-send-started.aesgcm",
+        "protected-explicit-completed.aesgcm")
     private val boundMarkers = markers.filter { it.startsWith("protected-") }
 
     private fun markerExists(directory: File, name: String): Boolean {

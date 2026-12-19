@@ -139,7 +139,7 @@ internal class ExplicitNewImageStagingStore(
     }
 
     data class FrozenEvidence(val packageSha256: String, val packageBytes: Int, val ciphertextSha256: String,
-                              val reference: ExplicitNewImageNativeXmlProbe.Evidence) {
+                              val reference: ExplicitNewImageNativeXmlProbe.Evidence, val wireSha256: String) {
         val canTransfer: Boolean get() = false
         val canFinalize: Boolean get() = false
         val canUpload: Boolean get() = false
@@ -174,6 +174,14 @@ internal class ExplicitNewImageStagingStore(
                         require(parts.referenceSha == reference.referenceSha256 && parts.xmlSha == reference.xmlSha256 &&
                             parts.imageSha == i.sha256 && parts.xml.contentEquals(xml) && parts.image.contentEquals(image))
                     } finally { parts.close() }
+                    // Use the existing protected wire format with the server
+                    // binding, not the local draft ID or encrypted-file hash.
+                    val b = snapshot.expected.binding
+                    val wire = ProtectedWireCommitment.compute(b.project.toString(),b.actor.toString(),
+                        b.work.toString(),b.source.toString(),b.target.toString(),b.attempt.toString(),
+                        b.reservedInstance,RecordWorkType.AMENDMENT,ProtectedAttemptedPackageEvidence(
+                            xml.size,reference.xmlSha256,listOf(ProtectedAttachmentEvidence(
+                                i.filename,i.mime,image.size,i.sha256))))
                     val associated = listOf("DC_EXPLICIT_NEW_IMAGE_FROZEN_AEAD_V1",
                         ExplicitNewImageApproval.sha256(aad(local,snapshot)),staged.ciphertextSha256,
                         digest,reference.referenceSha256).joinToString("\n").toByteArray(Charsets.UTF_8)
@@ -200,7 +208,7 @@ internal class ExplicitNewImageStagingStore(
                                 publish(file,sealed,associated,frame,packageCipher,MAX_FROZEN_SEALED)
                             }
                             require(pinned == null || cipherDigest == pinned)
-                            FrozenEvidence(digest,frame.size,cipherDigest,reference)
+                            FrozenEvidence(digest,frame.size,cipherDigest,reference,wire)
                         }
                     } finally { sealed?.fill(0) }
                 } finally { frame.fill(0) }
@@ -378,9 +386,9 @@ internal class ExplicitNewImageStagingStore(
     companion object {
         private const val SLOT = "explicit-v2-new-image.aesgcm"
         private const val FROZEN = "explicit-v2-new-image-frozen.aesgcm"
-        private const val MAX_FROZEN_SEALED = ExplicitNewImageFrozenFrame.MAX_FRAME + ENVELOPE_OVERHEAD
         private const val LOCK = "explicit-v2-new-image.lock"
         private const val ENVELOPE_OVERHEAD = 30
+        private const val MAX_FROZEN_SEALED = ExplicitNewImageFrozenFrame.MAX_FRAME + ENVELOPE_OVERHEAD
         private const val MAX_SEALED = ExplicitNewImageContentProfile.MAX_BYTES + ENVELOPE_OVERHEAD
         private const val DECODED = "VERIFIED_NEW_IMAGE_DECODED_TARGET_SIGNATURE_EVIDENCE_ONLY_NO_AUTHORITY"
         private val HASH = Regex("[0-9a-f]{64}")

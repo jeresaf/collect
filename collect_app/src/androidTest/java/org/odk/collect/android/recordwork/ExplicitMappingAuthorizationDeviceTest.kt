@@ -290,6 +290,12 @@ class ExplicitMappingAuthorizationDeviceTest {
                 assertEquals("622fb1437282de17d3b54bb907d9fa143278bb2aa1ad428cb0b13fcfb17b7957",
                     ExplicitNewImageFrozenFrame.sha(independentFrame))
             } finally { independentFrame.fill(0) }
+            val wireVector = ProtectedWireCommitment.compute(binding.project.toString(),binding.actor.toString(),
+                binding.work.toString(),binding.source.toString(),binding.target.toString(),binding.attempt.toString(),
+                binding.reservedInstance,RecordWorkType.AMENDMENT,ProtectedAttemptedPackageEvidence(
+                    fixtureBytes.size,ExplicitNewImageApproval.sha256(fixtureBytes),listOf(ProtectedAttachmentEvidence(
+                        staged.inventory.filename,staged.inventory.mime,image.size,staged.inventory.sha256))))
+            assertEquals("7a08bfc6efdb991eade8a244aa8b657b43db9b8abd7b158d81c4cbbd83d310ec",wireVector)
             val native = requireNotNull(store().inspectNativeXml(local,request,scalarValues,staged.ciphertextSha256))
             assertEquals(staged.inventory.inventorySha256,native.inventorySha256)
             assertEquals(staged.inventory.filename,native.filename)
@@ -317,6 +323,12 @@ class ExplicitMappingAuthorizationDeviceTest {
             assertFalse(frozenFile.exists())
             val frozen = store().freezePackage(local,request,scalarValues,staged.ciphertextSha256)
             assertEquals(native,frozen.reference)
+            assertEquals(ProtectedWireCommitment.compute(binding.project.toString(),binding.actor.toString(),
+                binding.work.toString(),binding.source.toString(),binding.target.toString(),binding.attempt.toString(),
+                binding.reservedInstance,RecordWorkType.AMENDMENT,ProtectedAttemptedPackageEvidence(
+                    native.xmlBytes,native.xmlSha256,listOf(ProtectedAttachmentEvidence(
+                        staged.inventory.filename,staged.inventory.mime,image.size,staged.inventory.sha256)))),
+                frozen.wireSha256)
             assertFalse(frozen.canTransfer || frozen.canFinalize || frozen.canUpload)
             assertEquals(frozen.packageBytes+30L,frozenFile.length())
             val frozenCiphertext = frozenFile.readBytes()

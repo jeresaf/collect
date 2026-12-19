@@ -30,11 +30,12 @@ The native content and signature gate is qualified, not media submission.
   fixture callbacks are not a current production receipt/revision provider.
 - Existing Android Keystore AES-GCM stores exactly one opaque immutable
   envelope under the no-backup quarantined work vault. The sealed file is
-  synced and authenticated before atomic no-replace same-directory hard-link
-  publication. Unsupported publication fails closed; there is no replacing
-  rename, delete-first fallback or clear method. Only encrypted pending
-  files can survive interruption. No power-loss directory durability,
-  cross-process vault isolation or rollback protection is asserted.
+  synced and authenticated before same-directory atomic move, only after
+  acquiring the persistent work-scoped exclusive lock and verifying the
+  target is absent. Busy/unsupported publication fails closed; no
+  delete-first fallback or clear method. Only encrypted temp files or the
+  zero-length persistent lock marker can survive interruption. No power-loss
+  directory durability, hostile-writer protection or rollback is asserted.
 - Recovery requires unchanged local context, exact signed inventory,
   native target and actual full decode; the published bytes must still
   match the snapshot after validation. An optional independently pinned
@@ -53,14 +54,49 @@ mutated image, actor/receipt/revision/manifest substitution, pinned digest,
 attempt guard, corruption without repair and unpublished temp denial.
 The fixture uses an independently constructed synthetic local binding,
 not an authenticated production receipt or current revision provider.
-Hosted qualification of this commit is pending; do not infer power-loss
-durability from reopening a store in one instrumentation process.
+Staging commit acbfca7e455a3ea85bc17900fb5694d13e91d45e passed Android
+contract (50382213944) and security (50382214633). All 14 connected
+profiles in 50382213954 failed at Files.createLink; job 155444510865
+recorded AccessDeniedException at new image publication on API 35.
+This correction uses a stable zero-length lock inode, nonblocking
+exclusive FileChannel lock plus process monitor, and ATOMIC_MOVE only
+for an absent target. The competing-lock denial and repeated readback
+are covered by the device regression. No network/veto runs under the
+lock. Full hosted requalification is pending; reopening in one
+instrumentation process is not proof of process/power-loss durability.
 
 ## Remaining work
 
 The original scalar-only receipt/checkpoint and XML-only native
 serialization remain globally upload-denying; the new-image variant needs
 its own authenticated current-revision and receipt admission, local selection
-provenance, native XML plus exact image-reference binding, immutable frozen
-multipart package, rollback-safe backend media journal and connected
+provenance, immutable frozen multipart package, rollback-safe backend media journal and connected
 committed-media recovery qualification. Production admission stays blocked.
+
+## U06-1E: native XML and image reference candidate
+
+The isolated store can now rehearse native XML serialization using only
+authenticated staged-image evidence and independently expected current
+scalar values. The exact ciphertext is recovered before and after native
+serialization; both live signature/decode checks must pass. A fresh
+JavaRosa model receives exact new/old instance identifiers, bounded text
+and canonical signed-32-bit integer scalar answers, and the deterministic
+image filename as one native binary question answer. Native serialization
+uses an in-memory payload; no XML or image bytes leave the store.
+The shared strict XML-reference profile verifies the complete ordered
+template/instance structure, exact root form/version, two metadata IDs,
+one filename of the signed media inventory and exact expected scalar
+values. Missing/duplicate/extra elements, stale names/IDs, other
+namespaces and nonempty target defaults fail closed. The evidence-only
+length-framed digest binds exact XML SHA/length to the signed image inventory.
+The same shared profile and independent backend reconstruction are at
+backend f958bb74df2536450e6536e1dd8a7a755a232dc9, pinned by connected CI.
+
+Independent synthetic fixture: 310 XML bytes,
+SHA-256 645a44df5269f92052faffcf7cfbbb0168c0a73171d5cfaa7b7f8824bd96806a,
+reference SHA-256 ae574916dcc8624be6b43b2a71b27abc6f2788f6d2e535cd63dee93ce6a5f6c5.
+Local JDK21 shared reference profile 1 positive, 11 negative PASS.
+API 35 tests add actual native serialization, exact joint commitment,
+scalar/filename rejection, late post-serialization veto and lock denial.
+No production receipt/current scalar-revision or selection provider is
+installed. No frozen transport package or submission rights are added.

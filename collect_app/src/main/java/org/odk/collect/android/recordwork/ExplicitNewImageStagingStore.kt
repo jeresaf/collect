@@ -6,7 +6,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.security.PublicKey
 
@@ -18,9 +20,10 @@ import java.security.PublicKey
  * revision, actor and approval registry, and supply a live combined veto.
  * No production provider or capture-origin attestation is installed here.
  *
- * The local lock is process-local; atomic no-replace link publication also
- * prevents an existing sealed slot from being replaced. File data is synced;
- * power-loss directory durability and filesystem rollback are not asserted.
+ * Cooperating staging processes also take a persistent work-scoped file
+ * lock around publication/readback. Atomic rename occurs only for an absent
+ * target while both locks are held. File data is synced; directory power-loss
+ * durability, hostile filesystem writers and rollback are not asserted.
  */
 internal class ExplicitNewImageStagingStore(
     private val noBackupRoot: File,
@@ -65,8 +68,7 @@ internal class ExplicitNewImageStagingStore(
                 // Full proof again after encryption. No callback is invoked
                 // while holding the local component lock.
                 require(qualify(snapshot, image) == inventory)
-                return synchronized(ProtectedDraftComponentLock.monitor) {
-                    val target = slot(local, snapshot)
+                return withLockedSlot(local,snapshot) { target ->
                     val ciphertextSha = if (target.exists()) {
                         compare(target, associated, image)
                     } else {
@@ -88,14 +90,12 @@ internal class ExplicitNewImageStagingStore(
         require(expectedCiphertextSha256 == null || HASH.matches(expectedCiphertextSha256))
         val snapshot = request.copy(scalarPaths = request.scalarPaths.toSet())
         val associated = aad(local, snapshot)
-        val sealed = synchronized(ProtectedDraftComponentLock.monitor) {
-            val target = slot(local, snapshot)
+        val sealed = withLockedSlot(local,snapshot) { target ->
             if (!target.exists()) {
                 require(expectedCiphertextSha256 == null) { "Pinned encrypted new-image slot is missing" }
-                return null
-            }
-            readSealed(target)
-        }
+                null
+            } else readSealed(target)
+        } ?: return null
         try {
             val digest = ExplicitNewImageApproval.sha256(sealed)
             require(expectedCiphertextSha256 == null || digest == expectedCiphertextSha256)
@@ -104,8 +104,7 @@ internal class ExplicitNewImageStagingStore(
                 require(image.size in 12..ExplicitNewImageContentProfile.MAX_BYTES &&
                     sealed.size == image.size + ENVELOPE_OVERHEAD)
                 val inventory = qualify(snapshot, image)
-                synchronized(ProtectedDraftComponentLock.monitor) {
-                    val target = slot(local, snapshot)
+                withLockedSlot(local,snapshot) { target ->
                     require(compare(target, associated, image) == digest) {
                         "Encrypted new-image slot changed during validation"
                     }
@@ -113,6 +112,24 @@ internal class ExplicitNewImageStagingStore(
                 return Evidence(inventory, digest)
             } finally { image.fill(0) }
         } finally { sealed.fill(0) }
+    }
+
+    /**
+     * Evidence-only native serialization from a verified immutable staged
+     * image and independently authenticated current scalar revision values.
+     * Never return XML or image bytes. Reopen and reauthorize after native
+     * reconstruction, including the exact earlier ciphertext digest.
+     */
+    fun inspectNativeXml(local: QuarantinedWorkDraft, request: Request,
+                         expectedScalars: Map<String,String>,
+                         expectedCiphertextSha256: String): ExplicitNewImageNativeXmlProbe.Evidence? {
+        val snapshot = request.copy(scalarPaths = request.scalarPaths.toSet())
+        val values = expectedScalars.toMap()
+        require(values.keys == snapshot.scalarPaths && HASH.matches(expectedCiphertextSha256))
+        val staged = requireNotNull(recover(local,snapshot,expectedCiphertextSha256))
+        val evidence = ExplicitNewImageNativeXmlProbe.inspect(local,snapshot,staged,values) ?: return null
+        require(recover(local,snapshot,expectedCiphertextSha256) == staged)
+        return evidence
     }
 
     private fun qualify(request: Request, image: ByteArray): ExplicitNewImageInventory.Evidence {
@@ -191,15 +208,39 @@ internal class ExplicitNewImageStagingStore(
         }.toByteArray()
     }
 
+    // Persistent lock inode is never removed by this store. Acquire under the
+    // process-local monitor: JVM overlapping locks cannot race each other.
+    // No network, decoder or approval callback may execute while held.
+    private fun <T> withLockedSlot(local: QuarantinedWorkDraft, request: Request,
+                                   action: (File) -> T): T =
+        synchronized(ProtectedDraftComponentLock.monitor) {
+            val target = slot(local,request)
+            val lockFile = File(target.parentFile,LOCK)
+            require(!Files.isSymbolicLink(lockFile.toPath()) &&
+                lockFile.canonicalFile == lockFile.absoluteFile &&
+                (!lockFile.exists() || (lockFile.isFile && lockFile.length() == 0L)))
+            RandomAccessFile(lockFile,"rw").use { file ->
+                val lock = requireNotNull(file.channel.tryLock()) { "New-image custody is busy" }
+                try {
+                    require(lockFile.isFile && !Files.isSymbolicLink(lockFile.toPath()) &&
+                        lockFile.length() == 0L && slot(local,request) == target)
+                    action(target)
+                } finally { lock.release() }
+            }
+        }
+
     private fun publish(target: File, sealed: ByteArray, associated: ByteArray, image: ByteArray): String {
         val pending = File.createTempFile(".explicit-new-image-", ".pending", target.parentFile)
         try {
             FileOutputStream(pending).use { out -> out.write(sealed); out.fd.sync() }
             val digest = compare(pending, associated, image)
             require(digest == ExplicitNewImageApproval.sha256(sealed))
-            // An atomic hard link is no-replace even if a competing creator
-            // published first. Never fall back to a replacing rename/copy.
-            Files.createLink(target.toPath(), pending.toPath())
+            // Android SELinux can deny link(2) for private files. The stable
+            // work-scoped lock serializes all cooperating publishers; never
+            // use a replacing move if a prior slot exists. No copy/delete
+            // fallback if atomic rename is unsupported.
+            require(!target.exists() && !Files.isSymbolicLink(target.toPath()))
+            Files.move(pending.toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE)
             require(compare(target, associated, image) == digest)
             return digest
         } finally {
@@ -257,6 +298,7 @@ internal class ExplicitNewImageStagingStore(
 
     companion object {
         private const val SLOT = "explicit-v2-new-image.aesgcm"
+        private const val LOCK = "explicit-v2-new-image.lock"
         private const val ENVELOPE_OVERHEAD = 30
         private const val MAX_SEALED = ExplicitNewImageContentProfile.MAX_BYTES + ENVELOPE_OVERHEAD
         private const val DECODED = "VERIFIED_NEW_IMAGE_DECODED_TARGET_SIGNATURE_EVIDENCE_ONLY_NO_AUTHORITY"

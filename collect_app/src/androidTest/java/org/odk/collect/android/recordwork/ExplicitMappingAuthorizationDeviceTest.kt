@@ -259,10 +259,54 @@ class ExplicitMappingAuthorizationDeviceTest {
             val encrypted = file.readBytes()
             assertEquals(staged.ciphertextSha256,ExplicitNewImageApproval.sha256(encrypted))
             assertFalse(encrypted.asList().windowed(image.size).any { it.toByteArray().contentEquals(image) })
-            assertEquals(setOf("binding.properties","explicit-v2-new-image.aesgcm"),folder.list().orEmpty().toSet())
+            assertEquals(setOf("binding.properties","explicit-v2-new-image.aesgcm","explicit-v2-new-image.lock"),folder.list().orEmpty().toSet())
             // Recreate the store and keystore wrapper; readback never returns bytes.
             assertEquals(staged,store().recover(local,request,staged.ciphertextSha256))
             assertEquals(staged,store().stageSelected(local,request,java.io.ByteArrayInputStream(image)))
+            val scalarValues = mapOf("/data/name" to "Alice & Bob")
+            val fixture = "<data id=\"household\" version=\"2\"><meta><instanceID>" +
+                binding.reservedInstance + "</instanceID><deprecatedID>" + binding.sourceInstance +
+                "</deprecatedID></meta><name>Alice &amp; Bob</name><photo>" +
+                staged.inventory.filename + "</photo></data>"
+            val fixtureBytes = fixture.toByteArray(Charsets.UTF_8)
+            val template = RecordWorkSafeXml.parse(xml,524288,19,10000)
+            assertEquals(310,fixtureBytes.size)
+            assertEquals("645a44df5269f92052faffcf7cfbbb0168c0a73171d5cfaa7b7f8824bd96806a",
+                ExplicitNewImageApproval.sha256(fixtureBytes))
+            assertEquals("ae574916dcc8624be6b43b2a71b27abc6f2788f6d2e535cd63dee93ce6a5f6c5",
+                ExplicitNewImageXmlReferenceProfile.commitment(staged.inventory.inventorySha256,
+                    ExplicitNewImageApproval.sha256(fixtureBytes),fixtureBytes.size))
+            assertEquals(true,ExplicitNewImageXmlReferenceProfile.accepts(template,
+                RecordWorkSafeXml.parse(fixture,524288,12,10000),staged.inventory.fieldPath,
+                staged.inventory.filename,binding.sourceInstance,binding.reservedInstance,scalarValues))
+            assertFalse(ExplicitNewImageXmlReferenceProfile.accepts(template,
+                RecordWorkSafeXml.parse(fixture.replace(staged.inventory.filename,"old.jpg"),524288,12,10000),
+                staged.inventory.fieldPath,staged.inventory.filename,binding.sourceInstance,binding.reservedInstance,scalarValues))
+            val native = requireNotNull(store().inspectNativeXml(local,request,scalarValues,staged.ciphertextSha256))
+            assertEquals(staged.inventory.inventorySha256,native.inventorySha256)
+            assertEquals(staged.inventory.filename,native.filename)
+            assertEquals(ExplicitNewImageXmlReferenceProfile.commitment(native.inventorySha256,native.xmlSha256,
+                native.xmlBytes),native.referenceSha256)
+            assertEquals(native,store().inspectNativeXml(local,request,scalarValues,staged.ciphertextSha256))
+            assertFalse(native.canTransfer || native.canFinalize || native.canUpload)
+            assertNull(store().inspectNativeXml(local,request,mapOf("/data/name" to ""),staged.ciphertextSha256))
+            assertNull(store().inspectNativeXml(local,request,mapOf("/data/name" to staged.inventory.filename),staged.ciphertextSha256))
+            denyNewImage { store().inspectNativeXml(local,request,mapOf("/data/other" to "Changed"),staged.ciphertextSha256) }
+            var nativeVetoChecks = 0
+            denyNewImage { store().inspectNativeXml(local,request.copy(veto=ExplicitNewImageApproval.CurrentVeto { _, _ ->
+                ++nativeVetoChecks == 11
+            }),scalarValues,staged.ciphertextSha256) }
+            assertEquals(11,nativeVetoChecks)
+            // A competing cooperating writer must not replace the file. An
+            // unavailable lock fails closed and is never deleted/recreated.
+            val lockFile = java.io.File(folder,"explicit-v2-new-image.lock")
+            java.io.RandomAccessFile(lockFile,"rw").use { other ->
+                val lock = other.channel.lock()
+                try { denyNewImage { store().recover(local,request) } }
+                finally { lock.release() }
+            }
+            assertEquals(staged,store().recover(local,request))
+            assertEquals(0L,lockFile.length())
             denyNewImage { store().recover(local,request,"0".repeat(64)) }
             denyNewImage { store().recover(local,request.copy(scalarPaths=setOf("/data/other"))) }
             denyNewImage { store().recover(local.copy(actorContextSha256="b".repeat(64)),request) }

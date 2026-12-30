@@ -193,11 +193,14 @@ fi
 run_one() {
   local method="$1"
   local klass="${2:-$CLASS}"
-  local output
-  output="$(adb shell am instrument -w -e class "${klass}#${method}" "$instrumentation")"
+  local output status=0
+  output="$(adb shell am instrument -w -e class "${klass}#${method}" "$instrumentation" 2>&1)" || status=$?
   # Never dump test instrumentation output: it may contain private diagnostics.
-  if ! grep -Eq '^OK \(1 test\)' <<<"$output" || grep -Eq '^FAILURES|^INSTRUMENTATION_FAILED' <<<"$output"; then
-    echo "::error::Android process-boundary phase ${method} did not pass"
+  if [[ "$status" != 0 ]] || ! grep -Eq '^OK \(1 test\)' <<<"$output" || grep -Eq '^FAILURES|^INSTRUMENTATION_FAILED' <<<"$output"; then
+    echo "::error::Android process-boundary phase ${method} did not pass (adb exit $status)"
+    # Fixed diagnostic categories only; no assertion message, data, URI or logcat.
+    grep -E '^INSTRUMENTATION_(STATUS_CODE|CODE): -?[0-9]+[[:space:]]*$' <<<"$output" | tr -d '\r' | sort -u || true
+    grep -Eo 'java\.lang\.(AssertionError|IllegalStateException|IllegalArgumentException|SecurityException)|java\.io\.IOException|androidx\.test\.espresso\.(NoMatchingViewException|PerformException|AmbiguousViewMatcherException|AppNotIdleException|RootViewWithoutFocusException)|ConnectedProtectedEditorRestartTest\.kt:[0-9]+' <<<"$output" | sort -u | head -20 || true
     # Emit only the fixed-format recovery diagnostic, not raw output.
     grep -Eo 'U06_RESTART_FAILURE phase=(CHECKPOINT|PERSISTED_PROJECT|PROJECT_RESTORE|ACTOR_SCOPE|BINDING|CIPHERTEXT|LIVE_READY|EDITOR_REOPEN|POSTCONDITIONS) kind=(AssertionError|PreparationException|ReadOnlyRecordException|IllegalStateException|IllegalArgumentException|IOException|SecurityException|OtherException)' <<<"$output" | sort -u || true
     grep -Eo 'U06_MULTIPART_FAILURE phase=(SETUP|DECRYPTED_FRAME|CAPTURE_SETUP|WRONG_DIGEST|SEND|RECEIPT|HEADERS|MULTIPART|REPLAY|REDIRECT|WRONG_RECEIPT|POSTCONDITIONS) kind=(AssertionError|IllegalArgumentException|IllegalStateException|IOException|OtherException) line=-?[0-9]+ origin=(ProtectedMultipartSubmission|ProtectedCommittedDraftStore|ProtectedFinalizedPackageFile|ProtectedSubmissionAdmission|ProtectedNativePackageBuilder|RecordWorkPreparationClient|RecordWorkReadOnlyClient|AndroidKeyStorePrivateDraftCipher|Unknown):-?[0-9]+' <<<"$output" | sort -u || true
@@ -659,8 +662,10 @@ echo "U06-T04E-04D: encrypted finalized package publication, corruption rejectio
 
 # Graphical finalize/check/cancel/confirm and actual restarted UI status.
 adb shell am force-stop "$APP_ID"
+prepare_ui_device
 run_one graphicalFinalizationConfirmsCurrentGeneration "$restart_class"
 adb shell am force-stop "$APP_ID"
+prepare_ui_device
 run_one graphicalFinalizedStatusRecoversAfterForceStop "$restart_class"
 echo "U06-T04E-04E: graphical finalization confirmation, unsaved/dirty denial and restarted finalized status PASS."
 

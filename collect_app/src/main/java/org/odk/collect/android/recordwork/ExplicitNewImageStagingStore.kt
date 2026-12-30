@@ -139,7 +139,9 @@ internal class ExplicitNewImageStagingStore(
     }
 
     data class FrozenEvidence(val packageSha256: String, val packageBytes: Int, val ciphertextSha256: String,
-                              val reference: ExplicitNewImageNativeXmlProbe.Evidence, val wireSha256: String) {
+                              val reference: ExplicitNewImageNativeXmlProbe.Evidence, val wireSha256: String,
+                              val binding: ExplicitNewImageInventory.Binding, val approvalScope: String,
+                              val inventory: ExplicitNewImageInventory.Evidence) {
         val canTransfer: Boolean get() = false
         val canFinalize: Boolean get() = false
         val canUpload: Boolean get() = false
@@ -208,7 +210,7 @@ internal class ExplicitNewImageStagingStore(
                                 publish(file,sealed,associated,frame,packageCipher,MAX_FROZEN_SEALED)
                             }
                             require(pinned == null || cipherDigest == pinned)
-                            FrozenEvidence(digest,frame.size,cipherDigest,reference,wire)
+                            FrozenEvidence(digest,frame.size,cipherDigest,reference,wire,b,snapshot.expected.scopeSha256,i)
                         }
                     } finally { sealed?.fill(0) }
                 } finally { frame.fill(0) }

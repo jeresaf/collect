@@ -335,6 +335,65 @@ class ExplicitMappingAuthorizationDeviceTest {
             assertEquals(frozen.ciphertextSha256,ExplicitNewImageApproval.sha256(frozenCiphertext))
             assertEquals(frozen,store().recoverFrozenPackage(local,request,scalarValues,
                 staged.ciphertextSha256,frozen.ciphertextSha256))
+            // Candidate status uses synthetic completed-response metadata only.
+            // Derive the expected pin from the real encrypted native package;
+            // no generic status is permitted to authorize a V2 receipt.
+            val formPin = UUID(0,10).toString()
+            val clientRequestPin = UUID(0,11).toString()
+            val completedChild = UUID(0,12).toString()
+            fun statusFor(f: ExplicitNewImageStagingStore.FrozenEvidence): RemoteProtectedAttemptStatus {
+                val inventory = f.inventory
+                val completion = org.json.JSONObject()
+                    .put("workId",binding.work.toString()).put("sourceSubmissionId",binding.source.toString())
+                    .put("sourceInstanceId",binding.sourceInstance).put("targetFormVersionId",binding.target.toString())
+                    .put("formId",formPin).put("visitKey",org.json.JSONObject.NULL)
+                    .put("submissionId",completedChild).put("instanceId",binding.reservedInstance)
+                    .put("xmlBytes",f.reference.xmlBytes).put("xmlSha256",f.reference.xmlSha256)
+                    .put("attachments",org.json.JSONArray().put(org.json.JSONObject()
+                        .put("filename",inventory.filename).put("mime",inventory.mime)
+                        .put("bytes",inventory.bytes).put("sha256",inventory.sha256)))
+                val attempt = org.json.JSONObject()
+                    .put("projectId",binding.project.toString()).put("actorId",binding.actor.toString())
+                    .put("workId",binding.work.toString()).put("sourceId",binding.source.toString())
+                    .put("targetVersionId",binding.target.toString()).put("attemptId",binding.attempt.toString())
+                    .put("formId",formPin).put("clientRequestId",clientRequestPin)
+                    .put("instanceId",binding.reservedInstance).put("wireSha256",f.wireSha256)
+                    .put("acceptedSubmissionId",completedChild)
+                return RemoteProtectedAttemptStatus.parse(org.json.JSONObject()
+                    .put("state","COMPLETED_VERIFIED").put("attempt",attempt).put("completion",completion))
+            }
+            val completed = statusFor(frozen)
+            fun inspect(status: RemoteProtectedAttemptStatus) = ExplicitNewImageCompletionCandidate.inspect(
+                frozen,formPin,clientRequestPin,status)
+            val candidate = requireNotNull(inspect(completed))
+            assertEquals(candidate,ExplicitNewImageCompletionCandidate.inspect(
+                store().recoverFrozenPackage(local,request,scalarValues,
+                    staged.ciphertextSha256,frozen.ciphertextSha256),formPin,clientRequestPin,completed))
+            assertNull(inspect(completed.copy(state=RemoteProtectedAttemptState.BOUND_EXACT_CONTENT_ADMISSIBLE)))
+            assertNull(inspect(completed.copy(attempt=completed.attempt.copy(actorId=binding.project.toString()))))
+            assertNull(inspect(completed.copy(attempt=completed.attempt.copy(clientRequestId=formPin))))
+            assertNull(inspect(completed.copy(attempt=completed.attempt.copy(acceptedSubmissionId=formPin))))
+            assertNull(ExplicitNewImageCompletionCandidate.inspect(frozen.copy(binding=binding.copy(receipt=UUID(0,10))),
+                formPin,clientRequestPin,completed))
+            fun altered(change: (org.json.JSONObject)->Unit): RemoteProtectedAttemptStatus {
+                val c=org.json.JSONObject(requireNotNull(completed.completion).toString())
+                change(c)
+                return completed.copy(completion=c)
+            }
+            assertNull(inspect(altered { it.put("visitKey","visit") }))
+            assertNull(inspect(altered { it.put("xmlSha256","0".repeat(64)) }))
+            assertNull(inspect(altered { it.put("xmlBytes",frozen.reference.xmlBytes.toString()) }))
+            assertNull(inspect(altered { it.put("extra",true) }))
+            assertNull(inspect(altered { it.getJSONArray("attachments").getJSONObject(0).put("bytes", "77") }))
+            assertNull(inspect(altered { it.getJSONArray("attachments").getJSONObject(0).put("sha256","0".repeat(64)) }))
+            assertNull(inspect(altered { it.getJSONArray("attachments").put(it.getJSONArray("attachments").getJSONObject(0)) }))
+            // Independent canonical vector, separate from platform-specific serialization bytes.
+            val vector = frozen.copy(packageSha256="622fb1437282de17d3b54bb907d9fa143278bb2aa1ad428cb0b13fcfb17b7957",
+                wireSha256=wireVector,reference=native.copy(xmlBytes=fixtureBytes.size,
+                    xmlSha256=ExplicitNewImageApproval.sha256(fixtureBytes),
+                    referenceSha256="ae574916dcc8624be6b43b2a71b27abc6f2788f6d2e535cd63dee93ce6a5f6c5"))
+            assertEquals("7db7e551d693b00585477e97794b4e40868eb13e0ada28c37234d5296dbf1a39",
+                ExplicitNewImageCompletionCandidate.inspect(vector,formPin,clientRequestPin,statusFor(vector)))
             assertEquals(frozen,store().freezePackage(local,request,scalarValues,staged.ciphertextSha256))
             denyNewImage { store().freezePackage(local,request,mapOf("/data/name" to "Changed"),staged.ciphertextSha256) }
             denyNewImage { store().recoverFrozenPackage(local,request,scalarValues,

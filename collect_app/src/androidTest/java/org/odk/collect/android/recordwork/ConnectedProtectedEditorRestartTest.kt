@@ -434,10 +434,32 @@ class ConnectedProtectedEditorRestartTest {
                 } && views.filterIsInstance<EditText>().singleOrNull()?.text?.toString() == workingText
             }
             assertEquals(previous, normal.reopen(b.projectId, b))
+            // The text field may retain IME focus after save. Wait for the real,
+            // package-bound confirmation control to be visible, rather than
+            // relying on Espresso's dialog-root focus handoff. No test retry.
+            editor.onActivity { activity ->
+                val input = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                    as android.view.inputmethod.InputMethodManager
+                activity.currentFocus?.let { focused ->
+                    input.hideSoftInputFromWindow(focused.windowToken, 0)
+                    focused.clearFocus()
+                }
+            }
             clickButton(editor, R.string.private_combined_publish)
-            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(android.R.id.button1))
-                .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
-                .perform(androidx.test.espresso.action.ViewActions.click())
+            val device = androidx.test.uiautomator.UiDevice.getInstance(
+                InstrumentationRegistry.getInstrumentation())
+            val selector = androidx.test.uiautomator.By.res("android", "button1")
+                .pkg(state.context.packageName)
+            val confirm = requireNotNull(device.wait(
+                androidx.test.uiautomator.Until.findObject(selector), 30_000L)) {
+                "Protected publish confirmation was not visible"
+            }
+            assertTrue("Protected publish confirmation must be enabled", confirm.isEnabled)
+            assertTrue("Protected publish confirmation must be OK",
+                confirm.text.equals(state.context.getString(android.R.string.ok), ignoreCase = true))
+            confirm.click()
+            assertTrue("Protected publish confirmation must close",
+                device.wait(androidx.test.uiautomator.Until.gone(selector), 30_000L))
             awaitUi(editor) { activity, views ->
                 views.filterIsInstance<Button>().any {
                     it.text.toString() == activity.getString(R.string.private_combined_publish) && it.isEnabled

@@ -19,7 +19,7 @@ permissions:
 
 env:
   U08_ANDROID_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && '9926b74b76b650082363afe182035112a1b68727' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'development') && '629509b3d3d2aa52b396ce0807d0efd3b3626b43' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
+  U08_BACKEND_SHA: ${{ (github.head_ref || github.ref_name) == 'feature/u06-cross-version-mapping' && 'efea143af5039a5066566197686ddcd138f30396' || ((github.head_ref || github.ref_name) == 'feature/c06-r3-android-dependency-qualification' || (github.head_ref || github.ref_name) == 'feature/c06-r9-committed-qualification') && 'f21962e29ac189959a082469c0085cf59ca4aaca' || ((github.head_ref || github.ref_name) == 'feature/post-u08-code-consolidation' || (github.head_ref || github.ref_name) == 'development') && '629509b3d3d2aa52b396ce0807d0efd3b3626b43' || '05c65e1ae5dd7a7657536663a6d898e4e5179119' }}
 
 jobs:
   backend-build:
@@ -439,7 +439,24 @@ jobs:
             }
           }
           NGINX
-          docker run -d --name u06-t04a-tls --network host \
+          # Retry only a transient registry acquisition failure, before running
+          # any container or starting instrumentation. Never retry functional tests.
+          for attempt in 1 2 3; do
+            if docker pull nginx:1.27-alpine >/tmp/u06-t04a-tls-pull.log 2>&1; then
+              break
+            fi
+            if ! grep -Eiq '502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|429 Too Many Requests|unexpected status[^0-9]*(502|503|504|429)|i/o timeout|TLS handshake timeout' /tmp/u06-t04a-tls-pull.log; then
+              cat /tmp/u06-t04a-tls-pull.log
+              exit 1
+            fi
+            if [[ "$attempt" == 3 ]]; then
+              cat /tmp/u06-t04a-tls-pull.log
+              exit 1
+            fi
+            echo "Transient registry acquisition failure ($attempt/3)"
+            sleep "$((attempt * 15))"
+          done
+          docker run --pull=never -d --name u06-t04a-tls --network host \
             -v /tmp/u06-t04a-tls:/tls:ro \
             -v /tmp/u06-t04a-tls/nginx.conf:/etc/nginx/nginx.conf:ro nginx:1.27-alpine
           sleep 3

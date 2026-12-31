@@ -338,6 +338,47 @@ class ConnectedProtectedEditorRestartTest {
         }
     }
 
+    /**
+     * Activate exactly the real displayed AppCompat dialog button on its UI
+     * thread. A coordinate gesture can miss after IME/window relayout.
+     * Resolve the actual app-owned dialog; no private controller call or retry.
+     */
+    private fun <A : android.app.Activity> clickProtectedDialog(
+        scenario: ActivityScenario<A>, title: Int, prompt: Int, buttonId: Int, label: Int
+    ) {
+        var clickedRoot: View? = null
+        awaitUi(scenario) { activity, _ ->
+            val matching = android.view.inspector.WindowInspector.getGlobalWindowViews().filter { root ->
+                root !== activity.window.decorView && root.isAttachedToWindow && root.isShown &&
+                    root.context.packageName == activity.packageName &&
+                    descendants(root).filterIsInstance<TextView>().any {
+                        it.isShown && it.text.toString() == activity.getString(title)
+                    } &&
+                    descendants(root).filterIsInstance<TextView>().any {
+                        it.isShown && it.text.toString() == activity.getString(prompt)
+                    }
+            }
+            if (matching.isEmpty()) {
+                false
+            } else {
+                assertEquals("Ambiguous protected confirmation window",1,matching.size)
+                val root=matching.single()
+                val button=root.findViewById<Button>(buttonId)
+                if (button == null || !button.isShown || !button.isEnabled || !button.isClickable) {
+                    false
+                } else {
+                    assertTrue("Unexpected confirmation control",
+                        button.text.toString().equals(activity.getString(label),ignoreCase=true))
+                    clickedRoot=root
+                    assertTrue("Real confirmation button did not handle click",button.performClick())
+                    true
+                }
+            }
+        }
+        // Wait for dismissal before checking persisted state; never activate again.
+        awaitUi(scenario) { _, _ -> requireNotNull(clickedRoot).let { !it.isAttachedToWindow || !it.isShown } }
+    }
+
     @Test
     fun mixedChildEditorsSaveAndPublishGraphically() {
         val state = publicationContext()
@@ -434,32 +475,9 @@ class ConnectedProtectedEditorRestartTest {
                 } && views.filterIsInstance<EditText>().singleOrNull()?.text?.toString() == workingText
             }
             assertEquals(previous, normal.reopen(b.projectId, b))
-            // The text field may retain IME focus after save. Wait for the real,
-            // package-bound confirmation control to be visible, rather than
-            // relying on Espresso's dialog-root focus handoff. No test retry.
-            editor.onActivity { activity ->
-                val input = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
-                    as android.view.inputmethod.InputMethodManager
-                activity.currentFocus?.let { focused ->
-                    input.hideSoftInputFromWindow(focused.windowToken, 0)
-                    focused.clearFocus()
-                }
-            }
             clickButton(editor, R.string.private_combined_publish)
-            val device = androidx.test.uiautomator.UiDevice.getInstance(
-                InstrumentationRegistry.getInstrumentation())
-            val selector = androidx.test.uiautomator.By.res("android", "button1")
-                .pkg(state.context.packageName)
-            val confirm = requireNotNull(device.wait(
-                androidx.test.uiautomator.Until.findObject(selector), 30_000L)) {
-                "Protected publish confirmation was not visible"
-            }
-            assertTrue("Protected publish confirmation must be enabled", confirm.isEnabled)
-            assertTrue("Protected publish confirmation must be OK",
-                confirm.text.equals(state.context.getString(android.R.string.ok), ignoreCase = true))
-            confirm.click()
-            assertTrue("Protected publish confirmation must close",
-                device.wait(androidx.test.uiautomator.Until.gone(selector), 30_000L))
+            clickProtectedDialog(editor,R.string.private_combined_publish,R.string.private_combined_confirm,
+                android.R.id.button1,android.R.string.ok)
             awaitUi(editor) { activity, views ->
                 views.filterIsInstance<Button>().any {
                     it.text.toString() == activity.getString(R.string.private_combined_publish) && it.isEnabled
@@ -944,11 +962,6 @@ class ConnectedProtectedEditorRestartTest {
         val edited = "Synthetic graphical finalization " + java.util.UUID.randomUUID()
         fun textVisible(activity: android.app.Activity, views: List<View>, label: Int) =
             views.filterIsInstance<TextView>().any { it.text.toString() == activity.getString(label) }
-        fun dialog(id: Int) {
-            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(id))
-                .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
-                .perform(androidx.test.espresso.action.ViewActions.click())
-        }
         var generation = ""
         ActivityScenario.launch<QuarantinedCombinedDraftActivity>(
             QuarantinedCombinedDraftActivity.intentFor(state.context, b.projectId, b.workId)
@@ -977,7 +990,8 @@ class ConnectedProtectedEditorRestartTest {
             }
             assertArrayEquals(oldBytes, oldFile.readBytes())
             clickButton(editor, R.string.private_combined_publish)
-            dialog(android.R.id.button1)
+            clickProtectedDialog(editor,R.string.private_combined_publish,R.string.private_combined_confirm,
+                android.R.id.button1,android.R.string.ok)
             awaitUi(editor) { activity, views ->
                 textVisible(activity, views, R.string.private_finalization_not_yet)
             }
@@ -1002,10 +1016,12 @@ class ConnectedProtectedEditorRestartTest {
             }
             assertFalse(file.exists())
             clickButton(editor, R.string.private_finalization_action)
-            dialog(android.R.id.button2)
+            clickProtectedDialog(editor,R.string.private_finalization_action,R.string.private_finalization_confirm,
+                android.R.id.button2,android.R.string.cancel)
             assertFalse(file.exists())
             clickButton(editor, R.string.private_finalization_action)
-            dialog(android.R.id.button1)
+            clickProtectedDialog(editor,R.string.private_finalization_action,R.string.private_finalization_confirm,
+                android.R.id.button1,android.R.string.ok)
             awaitUi(editor) { activity, views ->
                 textVisible(activity, views, R.string.private_finalization_complete)
             }

@@ -159,6 +159,159 @@ internal class ExplicitNewImageStagingStore(
         return frozen(local,request,expectedScalars,expectedStagedCiphertextSha,expectedFrozenCiphertextSha)
     }
 
+    /**
+     * First-write-only, independently pinned historical completion reference.
+     * Requires current full frozen-package qualification at publication; this
+     * is neither a dispatch marker nor explicit V2 receipt authority.
+     */
+    fun retainCompletionPin(local: QuarantinedWorkDraft, request: Request, expectedScalars: Map<String,String>,
+                            stagedSha: String, frozenSha: String, form: String, clientRequest: String): String {
+        val snapshot=request.copy(scalarPaths=request.scalarPaths.toSet())
+        val values=expectedScalars.toMap()
+        val evidence=recoverFrozenPackage(local,snapshot,values,stagedSha,frozenSha)
+        val associated=completionPinAad(local,snapshot,stagedSha,frozenSha,form,clientRequest)
+        val clear=packCompletionPin(evidence)
+        val sealed=cipher.seal(clear,associated)
+        try {
+            require(sealed.size<=MAX_COMPLETION_PIN && sealed.size==clear.size+ENVELOPE_OVERHEAD)
+            verifyEnvelope(sealed,associated,clear,cipher)
+            // Recheck current short-lived evidence, outside the file lock.
+            require(recoverFrozenPackage(local,snapshot,values,stagedSha,frozenSha)==evidence)
+            return withLockedSlot(local,snapshot) { target ->
+                verifyCompletionPackage(target,snapshot,local,stagedSha,frozenSha,evidence)
+                val pin=File(target.parentFile,COMPLETION_PIN)
+                require(!Files.isSymbolicLink(pin.toPath()) && pin.canonicalFile==pin.absoluteFile)
+                if(pin.exists()) compare(pin,associated,clear,cipher,MAX_COMPLETION_PIN)
+                else publish(pin,sealed,associated,clear,cipher,MAX_COMPLETION_PIN)
+            }
+        } finally { sealed.fill(0);clear.fill(0);associated.fill(0) }
+    }
+
+    /**
+     * Reconcile *historical* generic completion evidence without reopening an
+     * expired approval as a live grant. Verify the exact pre-dispatch pinned
+     * ciphertext and both owned encrypted packages; never publish, repair,
+     * delete, send or acknowledge anything. Status must have been acquired
+     * through authenticated current account scope by the independent caller.
+     */
+    fun reconcileRetainedCompletion(local: QuarantinedWorkDraft, request: Request,
+                                    stagedSha: String, frozenSha: String, pinSha: String,
+                                    form: String, clientRequest: String, status: RemoteProtectedAttemptStatus): String? {
+        val snapshot=request.copy(scalarPaths=request.scalarPaths.toSet())
+        require(HASH.matches(pinSha))
+        val associated=completionPinAad(local,snapshot,stagedSha,frozenSha,form,clientRequest)
+        try {
+            val evidence=withLockedSlot(local,snapshot) { target ->
+                val pin=File(target.parentFile,COMPLETION_PIN)
+                val sealed=readSealed(pin,MAX_COMPLETION_PIN)
+                try {
+                    require(ExplicitNewImageApproval.sha256(sealed)==pinSha &&
+                        sealed.size>ENVELOPE_OVERHEAD)
+                    val clear=cipher.open(sealed,associated)
+                    try {
+                        require(clear.size+ENVELOPE_OVERHEAD==sealed.size)
+                        val saved=unpackCompletionPin(snapshot,frozenSha,clear)
+                        verifyCompletionPackage(target,snapshot,local,stagedSha,frozenSha,saved)
+                        saved
+                    } finally { clear.fill(0) }
+                } finally { sealed.fill(0) }
+            }
+            // Pure candidate reconciliation only, no callbacks or transport.
+            return ExplicitNewImageCompletionCandidate.inspect(evidence,form,clientRequest,status)
+        } finally { associated.fill(0) }
+    }
+
+    private fun completionPinAad(local: QuarantinedWorkDraft, request: Request, stagedSha: String,
+                                 frozenSha: String, form: String, clientRequest: String): ByteArray {
+        require(HASH.matches(stagedSha) && HASH.matches(frozenSha) &&
+            java.util.UUID.fromString(form).toString()==form && java.util.UUID.fromString(clientRequest).toString()==clientRequest &&
+            form!="00000000-0000-0000-0000-000000000000" && clientRequest!="00000000-0000-0000-0000-000000000000")
+        return listOf("DC_EXPLICIT_NEW_IMAGE_COMPLETION_PIN_AEAD_V1",
+            ExplicitNewImageApproval.sha256(aad(local,request)),stagedSha,frozenSha,form,clientRequest)
+            .joinToString("\n").toByteArray(Charsets.UTF_8)
+    }
+
+    private fun packCompletionPin(e: FrozenEvidence): ByteArray {
+        val i=e.inventory
+        val r=e.reference
+        require(i.inventorySha256==r.inventorySha256 && i.filename==r.filename)
+        return ByteArrayOutputStream().also { bytes ->
+            DataOutputStream(bytes).use { out ->
+                out.writeUTF("DC_EXPLICIT_NEW_IMAGE_COMPLETION_PIN_V1")
+                out.writeUTF(e.packageSha256);out.writeInt(e.packageBytes);out.writeUTF(e.ciphertextSha256)
+                out.writeInt(r.xmlBytes);out.writeUTF(r.xmlSha256);out.writeUTF(r.referenceSha256)
+                out.writeUTF(e.wireSha256);out.writeUTF(e.approvalScope)
+                out.writeUTF(i.inventorySha256);out.writeUTF(i.fieldPath);out.writeUTF(i.filename)
+                out.writeUTF(i.mime);out.writeInt(i.bytes);out.writeUTF(i.sha256)
+            }
+        }.toByteArray()
+    }
+
+    private fun unpackCompletionPin(request: Request, frozenSha: String, clear: ByteArray): FrozenEvidence {
+        require(clear.size in 1..(MAX_COMPLETION_PIN-ENVELOPE_OVERHEAD))
+        return java.io.DataInputStream(java.io.ByteArrayInputStream(clear)).use { input ->
+            require(input.readUTF()=="DC_EXPLICIT_NEW_IMAGE_COMPLETION_PIN_V1")
+            val pack=input.readUTF()
+            val packBytes=input.readInt()
+            val cipherSha=input.readUTF()
+            val xmlBytes=input.readInt()
+            val xmlSha=input.readUTF()
+            val reference=input.readUTF()
+            val wire=input.readUTF()
+            val scope=input.readUTF()
+            val inventory=input.readUTF()
+            val path=input.readUTF()
+            val filename=input.readUTF()
+            val mime=input.readUTF()
+            val length=input.readInt()
+            val imageSha=input.readUTF()
+            require(input.read()==-1 && listOf(pack,cipherSha,xmlSha,reference,wire,scope,inventory,imageSha).all(HASH::matches) &&
+                cipherSha==frozenSha && scope==request.expected.scopeSha256 &&
+                inventory==request.envelope.scope.inventorySha256 &&
+                path==request.expected.path && mime==request.expected.mime &&
+                length in 12..ExplicitNewImageFrozenFrame.MAX_IMAGE &&
+                xmlBytes in 1..ExplicitNewImageFrozenFrame.MAX_XML &&
+                packBytes in 1..ExplicitNewImageFrozenFrame.MAX_FRAME)
+            FrozenEvidence(pack,packBytes,cipherSha,
+                ExplicitNewImageNativeXmlProbe.Evidence(xmlBytes,xmlSha,inventory,reference,filename),wire,
+                request.expected.binding,scope,ExplicitNewImageInventory.Evidence(path,filename,mime,length,imageSha,inventory))
+        }
+    }
+
+    // Called only under the persistent slot lock. Reopen exact authenticated
+    // frame and staged image; neither raw buffer leaves this boundary.
+    private fun verifyCompletionPackage(target: File, request: Request, local: QuarantinedWorkDraft,
+                                        stagedSha: String, frozenSha: String, e: FrozenEvidence) {
+        require(e.binding==request.expected.binding && e.approvalScope==request.expected.scopeSha256 &&
+            e.ciphertextSha256==frozenSha && e.inventory.inventorySha256==request.envelope.scope.inventorySha256)
+        val sealed=readSealed(File(target.parentFile,FROZEN),MAX_FROZEN_SEALED)
+        try {
+            require(ExplicitNewImageApproval.sha256(sealed)==frozenSha &&
+                sealed.size==e.packageBytes+ENVELOPE_OVERHEAD)
+            val associated=listOf("DC_EXPLICIT_NEW_IMAGE_FROZEN_AEAD_V1",
+                ExplicitNewImageApproval.sha256(aad(local,request)),stagedSha,e.packageSha256,e.reference.referenceSha256)
+                .joinToString("\n").toByteArray(Charsets.UTF_8)
+            val frame=packageCipher.open(sealed,associated)
+            try {
+                require(frame.size==e.packageBytes)
+                val parts=ExplicitNewImageFrozenFrame.open(frame,e.approvalScope,e.inventory.inventorySha256,e.packageSha256)
+                try {
+                    require(parts.xml.size==e.reference.xmlBytes && parts.xmlSha==e.reference.xmlSha256 &&
+                        parts.referenceSha==e.reference.referenceSha256 && parts.path==e.inventory.fieldPath &&
+                        parts.filename==e.inventory.filename && parts.mime==e.inventory.mime &&
+                        parts.imageSha==e.inventory.sha256 && parts.image.size==e.inventory.bytes)
+                    require(ExplicitNewImageInventory.compute(e.binding,e.inventory.fieldPath,e.inventory.mime,parts.image)==e.inventory)
+                    require(compare(target,aad(local,request),parts.image)==stagedSha)
+                    val b=e.binding
+                    require(ProtectedWireCommitment.compute(b.project.toString(),b.actor.toString(),b.work.toString(),
+                        b.source.toString(),b.target.toString(),b.attempt.toString(),b.reservedInstance,
+                        RecordWorkType.AMENDMENT,ProtectedAttemptedPackageEvidence(parts.xml.size,parts.xmlSha,
+                            listOf(ProtectedAttachmentEvidence(parts.filename,parts.mime,parts.image.size,parts.imageSha))))==e.wireSha256)
+                } finally { parts.close() }
+            } finally { frame.fill(0);associated.fill(0) }
+        } finally { sealed.fill(0) }
+    }
+
     private fun frozen(local: QuarantinedWorkDraft, request: Request, expectedScalars: Map<String,String>,
                        expectedStagedCiphertextSha: String, pinned: String?): FrozenEvidence {
         val snapshot = request.copy(scalarPaths = request.scalarPaths.toSet())
@@ -388,6 +541,8 @@ internal class ExplicitNewImageStagingStore(
     companion object {
         private const val SLOT = "explicit-v2-new-image.aesgcm"
         private const val FROZEN = "explicit-v2-new-image-frozen.aesgcm"
+        private const val COMPLETION_PIN = "explicit-v2-new-image-completion-pin.aesgcm"
+        private const val MAX_COMPLETION_PIN = 4096
         private const val LOCK = "explicit-v2-new-image.lock"
         private const val ENVELOPE_OVERHEAD = 30
         private const val MAX_FROZEN_SEALED = ExplicitNewImageFrozenFrame.MAX_FRAME + ENVELOPE_OVERHEAD

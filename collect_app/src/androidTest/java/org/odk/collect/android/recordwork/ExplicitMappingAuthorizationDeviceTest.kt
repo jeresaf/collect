@@ -1,6 +1,7 @@
 package org.odk.collect.android.recordwork
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -369,6 +370,51 @@ class ExplicitMappingAuthorizationDeviceTest {
             assertEquals(candidate,ExplicitNewImageCompletionCandidate.inspect(
                 store().recoverFrozenPackage(local,request,scalarValues,
                     staged.ciphertextSha256,frozen.ciphertextSha256),formPin,clientRequestPin,completed))
+            val pinFile=java.io.File(folder,"explicit-v2-new-image-completion-pin.aesgcm")
+            val stale=request.copy(nowEpochSecond={1790000200L},
+                veto=ExplicitNewImageApproval.CurrentVeto { _, _ -> true })
+            denyNewImage { store().retainCompletionPin(local,stale,scalarValues,
+                staged.ciphertextSha256,frozen.ciphertextSha256,formPin,clientRequestPin) }
+            assertFalse(pinFile.exists())
+            denyNewImage { store().reconcileRetainedCompletion(local,request,
+                staged.ciphertextSha256,frozen.ciphertextSha256,"0".repeat(64),formPin,clientRequestPin,completed) }
+            val pinSha=store().retainCompletionPin(local,request,scalarValues,
+                staged.ciphertextSha256,frozen.ciphertextSha256,formPin,clientRequestPin)
+            val pinBytes=pinFile.readBytes()
+            assertEquals(pinSha,ExplicitNewImageApproval.sha256(pinBytes))
+            assertEquals(pinSha,store().retainCompletionPin(local,request,scalarValues,
+                staged.ciphertextSha256,frozen.ciphertextSha256,formPin,clientRequestPin))
+            assertArrayEquals(pinBytes,pinFile.readBytes())
+            // Historical comparison remains possible after approval expiry/veto,
+            // while normal frozen recovery and any new pin publication deny.
+            denyNewImage { store().recoverFrozenPackage(local,stale,scalarValues,
+                staged.ciphertextSha256,frozen.ciphertextSha256) }
+            assertEquals(candidate,store().reconcileRetainedCompletion(local,stale,
+                staged.ciphertextSha256,frozen.ciphertextSha256,pinSha,formPin,clientRequestPin,completed))
+            assertNull(store().reconcileRetainedCompletion(local,stale,
+                staged.ciphertextSha256,frozen.ciphertextSha256,pinSha,formPin,clientRequestPin,
+                completed.copy(state=RemoteProtectedAttemptState.BOUND_EXACT_CONTENT_ADMISSIBLE)))
+            denyNewImage { store().reconcileRetainedCompletion(local,stale,
+                staged.ciphertextSha256,frozen.ciphertextSha256,pinSha,formPin,formPin,completed) }
+            denyNewImage { store().reconcileRetainedCompletion(local,stale.copy(expected=expected.copy(
+                binding=binding.copy(receipt=UUID(0,10)))),staged.ciphertextSha256,frozen.ciphertextSha256,
+                pinSha,formPin,clientRequestPin,completed) }
+            denyNewImage { store().retainCompletionPin(local,request,scalarValues,
+                staged.ciphertextSha256,frozen.ciphertextSha256,formPin,formPin) }
+            val damagedPin=pinBytes.copyOf().apply { this[lastIndex]=(last().toInt() xor 1).toByte() }
+            pinFile.writeBytes(damagedPin)
+            denyNewImage { store().reconcileRetainedCompletion(local,stale,
+                staged.ciphertextSha256,frozen.ciphertextSha256,pinSha,formPin,clientRequestPin,completed) }
+            denyNewImage { store().retainCompletionPin(local,request,scalarValues,
+                staged.ciphertextSha256,frozen.ciphertextSha256,formPin,clientRequestPin) }
+            assertArrayEquals(damagedPin,pinFile.readBytes())
+            // Disposable fixture restores exact bytes only to test recovery;
+            // the store itself never repairs or removes a damaged pin.
+            pinFile.writeBytes(pinBytes)
+            assertEquals(candidate,store().reconcileRetainedCompletion(local,stale,
+                staged.ciphertextSha256,frozen.ciphertextSha256,pinSha,formPin,clientRequestPin,completed))
+            assertArrayEquals(frozenCiphertext,frozenFile.readBytes())
+            assertArrayEquals(encrypted,file.readBytes())
             assertNull(inspect(completed.copy(state=RemoteProtectedAttemptState.BOUND_EXACT_CONTENT_ADMISSIBLE)))
             assertNull(inspect(completed.copy(attempt=completed.attempt.copy(actorId=binding.project.toString()))))
             assertNull(inspect(completed.copy(attempt=completed.attempt.copy(clientRequestId=formPin))))
@@ -400,6 +446,8 @@ class ExplicitMappingAuthorizationDeviceTest {
                 staged.ciphertextSha256,"0".repeat(64)) }
             val badFrozen = frozenCiphertext.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
             frozenFile.writeBytes(badFrozen)
+            denyNewImage { store().reconcileRetainedCompletion(local,stale,
+                staged.ciphertextSha256,frozen.ciphertextSha256,pinSha,formPin,clientRequestPin,completed) }
             denyNewImage { store().recoverFrozenPackage(local,request,scalarValues,
                 staged.ciphertextSha256,frozen.ciphertextSha256) }
             denyNewImage { store().freezePackage(local,request,scalarValues,staged.ciphertextSha256) }
@@ -437,6 +485,8 @@ class ExplicitMappingAuthorizationDeviceTest {
             // Damaged publication must never be overwritten or treated as absent.
             val corrupted = encrypted.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
             file.writeBytes(corrupted)
+            denyNewImage { store().reconcileRetainedCompletion(local,stale,
+                staged.ciphertextSha256,frozen.ciphertextSha256,pinSha,formPin,clientRequestPin,completed) }
             denyNewImage { store().recover(local,request) }
             denyNewImage { store().stageSelected(local,request,java.io.ByteArrayInputStream(image)) }
             assertEquals(ExplicitNewImageApproval.sha256(corrupted),ExplicitNewImageApproval.sha256(file.readBytes()))

@@ -121,3 +121,47 @@ Previous backend commit passed all three hosted workflows. Android contract and 
 Backend `fb2c509f721a31832b7340b786805b3101808d6f` passed all three workflows. Android `18af51eea5fe54d4210da3bad3f6308feb66b954` passed security and client contract, both connected preparation jobs and 13/14 connected profiles. Bound-amendment job 155635583031 passed its initial 23-test instrumentation suite including the new-image device fixtures, then failed at `graphicalFinalizationConfirmsCurrentGeneration`. Host backend and TLS remained healthy; no failing assertion was exported. Before both graphical finalization phases, prepare the existing awake/focused emulator state. On failure, emit only ADB exit status, fixed exception categories, instrumentation status codes and the known test file line, never raw instrumentation. No test is retried or skipped, and the original acceptance assertions are unchanged.
 
 Pinned backend revision now includes the immutable qualified multipart snapshot and synthetic generic protected U08 transaction/rollback/replay fixture. Production explicit media acceptance still requires a genuinely current independent authority, committed V2 receipt binding and native connected media transmission/recovery. This revision changes CI setup and diagnostics, not production client upload permissions. New CI qualification is pending.
+
+
+### Durable historical completion candidate pin and graphical confirmation
+
+At backend `01a3e5281cd57fbf2de92ae66201f5a66ddda325`, all three exact-head
+workflows passed, including real H2 and PostgreSQL transaction/rollback/replay
+and completed-media reconciliation. Android predecessor
+`b8b2d61a470b5551273680e169a436b2e51560a0` passed dependency security and
+client contract. Connected run 52818638018 passed 13/14 profiles and both
+preparation jobs. Bound-server-crash job 163510937304 passed earlier native
+and graphical phases but failed at the older publication confirmation:
+`ConnectedProtectedEditorRestartTest.kt:461` (dialog did not close after
+coordinate gesture; host and TLS remained UP). Underlying emulator input
+delivery is not proven. Use an actual visible app-owned dialog window,
+exact title/message/button identity, UI-thread button activation once and
+explicit dismissal before verifying unchanged persistence assertions.
+No test retry, skipped assertion or production behavior change.
+
+A separate first-write-only encrypted completion candidate pin now records
+metadata from the fully qualified frozen package while approval is live.
+Its AEAD binds exact local actor/vault, signed parent/image scope, receipt,
+revision, staged and frozen ciphertext hashes, server form and reservation
+request. Historical reconciliation requires the independently retained
+pin ciphertext SHA, authenticates the pin, reopens the exact encrypted
+frozen frame and staged image, recomputes inventory and wire commitments,
+and compares the authenticated generic completed attempt status. It does
+not rerun expired approval as a fresh grant, send, acknowledge, remove,
+repair or recreate a missing pin. An identical repeat returns the original
+encrypted pin digest. A changed reservation, receipt, local or ciphertext
+pin fails closed, including when approval has expired. No plaintext package,
+capture/approval provider, operational receipt, sender, database or route
+is added.
+
+Device regressions exercise store recreation, denied expired pin creation,
+missing/corrupt markers, wrong request/receipt, exact recovery after expiry
+and veto, noncompleted status, unchanged file hashes and corruption of
+both frozen and staged ciphertext. No actual app force-stop for this new pin
+or independently authenticated live network status is claimed by this
+fixture: the status is synthetic, actual Android connected image dispatch,
+actual independent V2 receipt authority and process-death qualification
+remain open. Cooperating lock and atomic same-directory publication are
+retained; hostile filesystem rollback or directory power-loss durability
+is not qualified. The backend revision is unchanged; fresh Android CI
+must pass before advancement.

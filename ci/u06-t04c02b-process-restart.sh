@@ -200,7 +200,7 @@ run_one() {
     echo "::error::Android process-boundary phase ${method} did not pass (adb exit $status)"
     # Fixed diagnostic categories only; no assertion message, data, URI or logcat.
     grep -E '^INSTRUMENTATION_(STATUS_CODE|CODE): -?[0-9]+[[:space:]]*$' <<<"$output" | tr -d '\r' | sort -u || true
-    grep -Eo 'java\.lang\.(AssertionError|IllegalStateException|IllegalArgumentException|SecurityException)|java\.io\.IOException|androidx\.test\.espresso\.(NoMatchingViewException|PerformException|AmbiguousViewMatcherException|AppNotIdleException|RootViewWithoutFocusException)|ConnectedProtectedEditorRestartTest\.kt:[0-9]+' <<<"$output" | sort -u | head -20 || true
+    grep -Eo 'java\.lang\.(AssertionError|IllegalStateException|IllegalArgumentException|SecurityException)|java\.io\.IOException|androidx\.test\.espresso\.(NoMatchingViewException|PerformException|AmbiguousViewMatcherException|AppNotIdleException|RootViewWithoutFocusException)|(ConnectedProtectedEditorRestartTest|ConnectedExplicitNewImagePinRestartTest)\.kt:[0-9]+' <<<"$output" | sort -u | head -20 || true
     # Emit only the fixed-format recovery diagnostic, not raw output.
     grep -Eo 'U06_RESTART_FAILURE phase=(CHECKPOINT|PERSISTED_PROJECT|PROJECT_RESTORE|ACTOR_SCOPE|BINDING|CIPHERTEXT|LIVE_READY|EDITOR_REOPEN|POSTCONDITIONS) kind=(AssertionError|PreparationException|ReadOnlyRecordException|IllegalStateException|IllegalArgumentException|IOException|SecurityException|OtherException)' <<<"$output" | sort -u || true
     grep -Eo 'U06_MULTIPART_FAILURE phase=(SETUP|DECRYPTED_FRAME|CAPTURE_SETUP|WRONG_DIGEST|SEND|RECEIPT|HEADERS|MULTIPART|REPLAY|REDIRECT|WRONG_RECEIPT|POSTCONDITIONS) kind=(AssertionError|IllegalArgumentException|IllegalStateException|IOException|OtherException) line=-?[0-9]+ origin=(ProtectedMultipartSubmission|ProtectedCommittedDraftStore|ProtectedFinalizedPackageFile|ProtectedSubmissionAdmission|ProtectedNativePackageBuilder|RecordWorkPreparationClient|RecordWorkReadOnlyClient|AndroidKeyStorePrivateDraftCipher|Unknown):-?[0-9]+' <<<"$output" | sort -u || true
@@ -214,6 +214,18 @@ run_one() {
   echo "Android instrumentation phase ${method}: PASS"
 }
 if [[ -d completion-backend/backend ]]; then
+  # The independent signed image vector must survive a real process boundary
+  # before provisioning any live short-lived backend fixture. No real receipt
+  # or upload is asserted by this historical metadata comparison.
+  pin_class=org.odk.collect.android.recordwork.ConnectedExplicitNewImagePinRestartTest
+  adb shell am force-stop "$APP_ID"
+  run_one phaseOneRetainsExactEncryptedImageCompletionPin "$pin_class"
+  adb shell run-as "$APP_ID" test -s no_backup/u06-explicit-new-image-pin-restart/restart.properties
+  adb shell am force-stop "$APP_ID"
+  run_one phaseTwoReconcilesHistoricalPinAfterForceStopWithoutWrites "$pin_class"
+  adb shell run-as "$APP_ID" test ! -e no_backup/u06-explicit-new-image-pin-restart
+  echo "U06_EXPLICIT_NEW_IMAGE_COMPLETION_PIN_PROCESS_RESTART_PASS"
+
   # Create the signed READY fixture only after the APKs have been installed.
   # Keep the original short grant lifetime; never mint a long-lived test grant.
   test "$(git -C completion-backend rev-parse HEAD)" = "$U08_BACKEND_SHA"

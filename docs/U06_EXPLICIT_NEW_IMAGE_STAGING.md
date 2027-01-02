@@ -165,3 +165,35 @@ remain open. Cooperating lock and atomic same-directory publication are
 retained; hostile filesystem rollback or directory power-loss durability
 is not qualified. The backend revision is unchanged; fresh Android CI
 must pass before advancement.
+
+### Actual process-death fixture and remaining bound confirmation gate
+
+Exact prior Android head `99caa28ca4f8a727cba538f1d5b768f59a6c61a7`
+passed dependency security, client contract and both connected preparation
+jobs. Connected run 52914851018 passed 13/14 profiles, including the
+previously failed bound-server-crash profile. Bound-amendment job
+163824351202 failed in `boundAttemptPreparesAndPersistsAcrossForceStop`
+at the old Espresso dialog click (`boundDialog:2106`). The backend and
+TLS health checks remained healthy. The root cause of input delivery is
+not independently established. The six cancel/confirm activations for
+bound preparation, send and receipt recovery now use the already
+qualified exact app-window title/message/button identity and check
+dismissal before existing unchanged state/receipt assertions. No retry,
+skip, direct controller call or production permission change is added.
+
+In the existing disposable connected-completion profile, before any
+short-lived live backend grant is minted, two separate instrumentation
+methods stage and freeze the independently signed synthetic 77-byte PNG
+and retain the authenticated completion candidate pin. The test retains
+only synthetic completion metadata, file hashes and original process ID,
+then the shell performs `adb shell am force-stop` and runs the second
+method. It requires a different PID, exactly the original encrypted
+file hashes and matching generic completion digest, despite a deliberately
+expired clock and deny-all live veto. Wrong pin/receipt/request,
+noncompleted status and attempts to republish under stale approval
+must fail closed. The vault/lock, evidence and status bytes are checked
+unchanged before deleting only the disposable fixture. No live HTTP
+status, current V2 signing authority, operational receipt, media send or
+directory power-loss guarantee is established by this test. Exact-head
+Android CI qualification is pending; backend remains on the qualified
+revision above.

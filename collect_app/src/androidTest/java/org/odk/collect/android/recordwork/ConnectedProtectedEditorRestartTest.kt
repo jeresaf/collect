@@ -2073,10 +2073,12 @@ class ConnectedProtectedEditorRestartTest {
             QuarantinedCombinedDraftActivity.intentFor(state.context, b.projectId, b.workId)
         ).use { editor ->
             clickButton(editor, R.string.private_bound_prepare)
-            boundDialog(android.R.id.button2)
+            clickProtectedDialog(editor, R.string.private_bound_prepare, R.string.private_bound_prepare_confirm,
+                android.R.id.button2, android.R.string.cancel)
             assertFalse(ProtectedSubmissionAttemptGuard.hasAttempt(state.context.noBackupFilesDir, b))
             clickButton(editor, R.string.private_bound_prepare)
-            boundDialog(android.R.id.button1)
+            clickProtectedDialog(editor, R.string.private_bound_prepare, R.string.private_bound_prepare_confirm,
+                android.R.id.button1, android.R.string.ok)
             awaitBoundReady(editor)
         }
         val attempt = store.inspect(b)
@@ -2098,12 +2100,6 @@ class ConnectedProtectedEditorRestartTest {
             state.evidence.store(it, "Synthetic U08 bound attempt")
             it.fd.sync()
         }
-    }
-
-    private fun boundDialog(id: Int) {
-        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withId(id))
-            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
-            .perform(androidx.test.espresso.action.ViewActions.click())
     }
 
     private fun awaitBoundReady(editor: ActivityScenario<QuarantinedCombinedDraftActivity>) {
@@ -2141,10 +2137,12 @@ class ConnectedProtectedEditorRestartTest {
         ).use { editor ->
             awaitBoundReady(editor)
             clickButton(editor, R.string.private_bound_send)
-            boundDialog(android.R.id.button2)
+            clickProtectedDialog(editor, R.string.private_bound_send, R.string.private_bound_send_confirm,
+                android.R.id.button2, android.R.string.cancel)
             assertEquals(before, store.inspect(b))
             clickButton(editor, R.string.private_bound_send)
-            boundDialog(android.R.id.button1)
+            clickProtectedDialog(editor, R.string.private_bound_send, R.string.private_bound_send_confirm,
+                android.R.id.button1, android.R.string.ok)
             awaitUi(editor) { activity, views ->
                 views.filterIsInstance<TextView>().any {
                     it.text.toString() == activity.getString(R.string.private_submission_complete)
@@ -2215,10 +2213,12 @@ class ConnectedProtectedEditorRestartTest {
             QuarantinedCombinedDraftActivity.intentFor(state.context, b.projectId, b.workId)
         ).use { editor ->
             clickButton(editor, R.string.private_bound_recover)
-            boundDialog(android.R.id.button2)
+            clickProtectedDialog(editor, R.string.private_bound_recover, R.string.private_bound_recover_confirm,
+                android.R.id.button2, android.R.string.cancel)
             assertFalse(File(state.area, "protected-bound-receipt.aesgcm").exists())
             clickButton(editor, R.string.private_bound_recover)
-            boundDialog(android.R.id.button1)
+            clickProtectedDialog(editor, R.string.private_bound_recover, R.string.private_bound_recover_confirm,
+                android.R.id.button1, android.R.string.ok)
             awaitUi(editor) { activity, views ->
                 views.filterIsInstance<TextView>().any {
                     it.text.toString() == activity.getString(R.string.private_submission_complete)

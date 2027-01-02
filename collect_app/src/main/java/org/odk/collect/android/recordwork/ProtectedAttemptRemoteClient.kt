@@ -73,20 +73,25 @@ internal data class RemoteProtectedAttemptStatus(
 internal class ProtectedAttemptHttpException(val code: Int) :
     IllegalArgumentException("U08_HTTP_STATUS $code")
 
-/** Explicit HTTPS reserve, bind and status only. Never sends a submission. */
+/** Explicit HTTPS reserve, bind and status. The only explicit-package
+ * transport is pinned to the disposable emulator fixture, not production. */
 internal class ProtectedAttemptRemoteClient(
     private val settings: SettingsProvider,
     private val openConnection: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection }
 ) {
     private data class Account(val base: String, val username: String, val password: String)
 
-    private fun account(b: QuarantinedWorkDraft): Account {
+    private fun account(b: QuarantinedWorkDraft, explicitCompletion: Boolean = false): Account {
         val values = settings.getUnprotectedSettings(b.projectId)
         val base = values.getString(ProjectKeys.KEY_SERVER_URL).orEmpty()
         val paths = RecordWorkApiPaths.fromProjectUrl(base)
         val user = values.getString(ProjectKeys.KEY_USERNAME).orEmpty()
         val password = values.getString(ProjectKeys.KEY_PASSWORD).orEmpty()
-        require(ProtectedReentryWork.eligible(b) && user.isNotBlank() && password.isNotBlank() &&
+        val eligible = if (explicitCompletion) {
+            b.workType == RecordWorkType.AMENDMENT && b.requiresDeprecatedId && b.visitKey == null &&
+                b.sourceXFormSha256 != null && b.reservedInstanceId != b.sourceInstanceId
+        } else ProtectedReentryWork.eligible(b)
+        require(eligible && user.isNotBlank() && password.isNotBlank() &&
             user.none { it == ':' || it.isISOControl() } && password.none { it.isISOControl() } &&
             QuarantinedWorkDraftVault.sha256(b.projectId + "\n" + paths.records() + "\n" + user) ==
             b.actorContextSha256)
@@ -110,8 +115,123 @@ internal class ProtectedAttemptRemoteClient(
     internal fun status(b: QuarantinedWorkDraft, attemptId: String): RemoteProtectedAttemptStatus =
         RemoteProtectedAttemptStatus.parse(call(b, { it.protectedAttempt(b.workId, attemptId) }, null))
 
-    private fun call(b: QuarantinedWorkDraft, endpoint: (RecordWorkApiPaths) -> String, body: JSONObject?): JSONObject {
-        val before = account(b)
+    /** Synthetic completion contract only; the server route exists solely
+     * on the disposable test classpath. No fallback to ordinary status,
+     * no submission bytes and no production UI caller. */
+    internal fun inspectSyntheticExplicitCompletion(
+        b: QuarantinedWorkDraft, query: ProtectedExplicitReceiptStore.CompletionQuery
+    ): Boolean {
+        val before = account(b, explicitCompletion = true)
+        val paths = RecordWorkApiPaths.fromProjectUrl(before.base)
+        require(query.serverProjectId == ProtectedWireCommitment.uuid(paths.serverProjectId()) &&
+            query.workId == b.workId)
+        val request = JSONObject()
+            .put("receiptId", ProtectedWireCommitment.uuid(query.receipt.receiptId))
+            .put("requestId", ProtectedWireCommitment.uuid(query.receipt.requestId))
+            .put("attemptId", ProtectedWireCommitment.uuid(query.attemptId))
+        for ((key, value) in listOf("wireSha256" to query.wireCommitment,
+            "envelopeSha256" to query.envelopeSha256, "signatureSha256" to query.signatureSha256)) {
+            require(value.matches(Regex("[0-9a-f]{64}")))
+            request.put(key, value)
+        }
+        val result = call(b, {
+            val submission = it.submission()
+            require(submission.endsWith("/submission") && it.serverProjectId() == query.serverProjectId)
+            submission.removeSuffix("/submission") + "/u06-synthetic-completion/" +
+                ProtectedWireCommitment.uuid(b.workId)
+        }, request, explicitCompletion = true)
+        require(account(b, explicitCompletion = true) == before)
+        return verifiesExplicitCompletion(result)
+    }
+
+    /**
+     * Single invocation of the test-classpath acceptance route. This is not
+     * an ordinary submission transport: no arbitrary host, project, route,
+     * media, redirects, fallback, retry or operational capability.
+     * The store owns the authenticated pending package and durable send latch.
+     */
+    internal fun sendSyntheticExplicitPackage(
+        b: QuarantinedWorkDraft, query: ProtectedExplicitReceiptStore.CompletionQuery, xml: ByteArray
+    ) {
+        require(org.odk.collect.android.BuildConfig.DEBUG)
+        val before = account(b, explicitCompletion = true)
+        val paths = RecordWorkApiPaths.fromProjectUrl(before.base)
+        require(before.base.trimEnd('/') == SYNTHETIC_BASE &&
+            paths.serverProjectId() == SYNTHETIC_PROJECT && query.serverProjectId == SYNTHETIC_PROJECT &&
+            query.workId == b.workId && xml.size in 1..2_099_970)
+        require(query.envelopeSha256.matches(Regex("[0-9a-f]{64}")) &&
+            query.signatureSha256.matches(Regex("[0-9a-f]{64}")))
+        val receiptId = ProtectedWireCommitment.uuid(query.receipt.receiptId)
+        val attemptId = ProtectedWireCommitment.uuid(query.attemptId)
+        ProtectedWireCommitment.uuid(query.receipt.requestId)
+        val wire = ProtectedWireCommitment.compute(query.serverProjectId, query.actorId, b.workId,
+            b.sourceSubmissionId, b.targetFormVersionId, attemptId, b.reservedInstanceId, b.workType,
+            ProtectedAttemptedPackageEvidence(xml.size, ExplicitMappingAuthorizationVerifier.sha256(xml), emptyList()))
+        require(wire == query.wireCommitment) { "Synthetic package wire differs" }
+        val destination = URL(SYNTHETIC_BASE + "/u06-synthetic-acceptance/" + ProtectedWireCommitment.uuid(b.workId))
+        val boundary = "u06Native" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val prefix = ("--$boundary\r\nContent-Disposition: form-data; " +
+            "name=\"xml_submission_file\"; filename=\"submission.xml\"\r\n" +
+            "Content-Type: text/xml\r\n\r\n").toByteArray(Charsets.US_ASCII)
+        val suffix = "\r\n--$boundary--\r\n".toByteArray(Charsets.US_ASCII)
+        val connection = openConnection(destination)
+        try {
+            require(connection.url.toExternalForm() == destination.toExternalForm() &&
+                account(b, explicitCompletion = true) == before)
+            connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 20_000
+            connection.doOutput = true
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Cache-Control", "no-store")
+            val credentials = "${before.username}:${before.password}".toByteArray(Charsets.UTF_8)
+            try {
+                connection.setRequestProperty("Authorization", "Basic " +
+                    java.util.Base64.getEncoder().encodeToString(credentials))
+            } finally { credentials.fill(0) }
+            connection.setRequestProperty("X-DataCollector-Attempt-Id", attemptId)
+            connection.setRequestProperty("X-U06-Synthetic-Receipt-Id", receiptId)
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            connection.setFixedLengthStreamingMode(prefix.size + xml.size + suffix.size)
+            require(account(b, explicitCompletion = true) == before)
+            connection.outputStream.use { output ->
+                output.write(prefix)
+                output.write(xml)
+                output.write(suffix)
+            }
+            val status = connection.responseCode
+            if (status != 200) throw ProtectedAttemptHttpException(status)
+            require(connection.contentType?.substringBefore(';')?.trim().equals("application/json", true) &&
+                connection.getHeaderField("Cache-Control").orEmpty().contains("no-store", true))
+            val payload = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(1024)
+                try {
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        require(payload.size() + count <= 4096)
+                        payload.write(buffer, 0, count)
+                    }
+                } finally { buffer.fill(0) }
+            }
+            val tokener = JSONTokener(Charsets.UTF_8.newDecoder().decode(
+                java.nio.ByteBuffer.wrap(payload.toByteArray())).toString())
+            val result = tokener.nextValue() as JSONObject
+            require(tokener.nextClean() == '\u0000' &&
+                result.keys().asSequence().toSet() == setOf("state", "canSubmit", "canReadHistoricalAnswers") &&
+                result.get("state") == "MOBILE_V2_AMENDMENT_PERSISTENCE_VERIFIED_NO_AUTHORITY" &&
+                result.get("canSubmit") == false && result.get("canReadHistoricalAnswers") == false &&
+                account(b, explicitCompletion = true) == before)
+            // Even a valid acknowledgement does not establish local completion.
+        } finally { connection.disconnect() }
+    }
+
+    private fun call(b: QuarantinedWorkDraft, endpoint: (RecordWorkApiPaths) -> String, body: JSONObject?,
+        explicitCompletion: Boolean = false): JSONObject {
+        val before = account(b, explicitCompletion)
         val url = endpoint(RecordWorkApiPaths.fromProjectUrl(before.base))
         val connection = openConnection(URL(url))
         try {
@@ -146,17 +266,29 @@ internal class ProtectedAttemptRemoteClient(
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    require(output.size() + count <= 1_048_576)
+                    require(output.size() + count <= if (explicitCompletion) 4096 else 1_048_576)
                     output.write(buffer, 0, count)
                 }
             }
             val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString()
             val tokener = JSONTokener(text)
             val result = tokener.nextValue() as JSONObject
-            require(tokener.nextClean() == '\u0000' && account(b) == before)
+            require(tokener.nextClean() == '\u0000' && account(b, explicitCompletion) == before)
             return result
         } finally {
             connection.disconnect()
+        }
+    }
+
+    companion object {
+        internal const val SYNTHETIC_PROJECT = "00000000-0000-0000-0000-000000000099"
+        private const val SYNTHETIC_BASE = "https://10.0.2.2:8443/v1/projects/" + SYNTHETIC_PROJECT
+
+        internal fun verifiesExplicitCompletion(result: JSONObject): Boolean {
+            require(result.keys().asSequence().toSet() ==
+                setOf("state", "canSubmit", "canReadHistoricalAnswers"))
+            require(result.get("canSubmit") == false && result.get("canReadHistoricalAnswers") == false)
+            return result.get("state") == "MOBILE_V2_COMPLETION_EVIDENCE_ONLY_NO_AUTHORITY"
         }
     }
 }
